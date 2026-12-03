@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc">
+  <title id="title">Maquette du lanceur TV Salon</title>
+  <desc id="desc">Accueil TV avec quatre tuiles. Films du NAS est sélectionné, suivi de Spotify, YouTube et Navigateur. La légende indique les boutons de la manette.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#14263b"/><stop offset="1" stop-color="#080d19"/></linearGradient>
+    <linearGradient id="focus" x2="1" y2="1"><stop stop-color="#245d79"/><stop offset="1" stop-color="#173447"/></linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <g font-family="system-ui, sans-serif" fill="#f4f8ff">
+    <circle cx="77" cy="67" r="5" fill="#7aebd7"/>
+    <text x="93" y="74" font-size="19" font-weight="700" letter-spacing="4">SALON</text>
+    <text x="1208" y="76" text-anchor="end" font-size="25" fill="#c1d0e0">19:42</text>
+    <path d="M72 104h1136" stroke="#34465b"/>
+    <text x="72" y="194" font-size="56" font-weight="700">Accueil</text>
+    <text x="74" y="238" font-size="24" fill="#c1d0e0">Choisis une appli avec la manette.</text>
+
+    <rect x="72" y="286" width="264" height="220" rx="24" fill="url(#focus)" stroke="#7aebd7" stroke-width="4"/>
+    <rect x="360" y="286" width="264" height="220" rx="24" fill="#132c29" stroke="#3c5953"/>
+    <rect x="648" y="286" width="264" height="220" rx="24" fill="#35222e" stroke="#654253"/>
+    <rect x="936" y="286" width="272" height="220" rx="24" fill="#242842" stroke="#4d5474"/>
+    <g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <g stroke="#a2f4ec"><rect x="99" y="322" width="47" height="38" rx="5"/><path d="M99 332h47m-47 18h47m-36-28v10m24-10v10m-24 18v10m24-10v10m-19-25 12 6-12 6z"/></g>
+      <g stroke="#8df0ad"><path d="M410 345v-23l20-5v23m-20-12 20-5"/><ellipse cx="404" cy="347" rx="6" ry="4"/><ellipse cx="424" cy="342" rx="6" ry="4"/></g>
+      <g stroke="#ffa6b2"><rect x="675" y="322" width="48" height="36" rx="8"/><path d="m694 331 13 9-13 9z"/></g>
+      <g stroke="#b9c8ff"><circle cx="987" cy="340" r="21"/><ellipse cx="987" cy="340" rx="9" ry="21"/><path d="M966 340h42"/></g>
+    </g>
+    <g font-size="29" font-weight="700">
+      <text x="99" y="417">Films du NAS</text><text x="387" y="417">Spotify</text><text x="675" y="417">YouTube</text><text x="963" y="417">Navigateur</text>
+    </g>
+    <g font-size="18" fill="#c1d0e0">
+      <text x="100" y="454">Kodi</text><text x="388" y="454">Appli de bureau</text><text x="676" y="454">Vue web intégrée</text><text x="964" y="454">Navigateur externe</text>
+    </g>
+    <path d="M72 602h1136" stroke="#34465b"/>
+    <g font-size="20" font-weight="700" text-anchor="middle">
+      <circle cx="91" cy="648" r="18" fill="#183d35" stroke="#7aebd7"/><text x="91" y="655" fill="#a7f7e8">A</text>
+      <circle cx="238" cy="648" r="18" fill="#3a2838" stroke="#ffa6b2"/><text x="238" y="655" fill="#ffc3cc">B</text>
+    </g>
+    <g font-size="22" fill="#c1d0e0"><text x="123" y="656">Ouvrir</text><text x="270" y="656">Retour</text><text x="1208" y="656" text-anchor="end">Manette Xbox 360</text></g>
+  </g>
+</svg>

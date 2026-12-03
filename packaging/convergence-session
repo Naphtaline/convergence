@@ -1,0 +1,19 @@
+#!/bin/sh
+# X11 session that boots straight into the TV shell.
+# Install: sudo install -m755 packaging/convergence-session /usr/local/bin/
+#          sudo cp packaging/convergence.desktop /usr/share/xsessions/
+
+# No screen blanking while watching.
+xset s off -dpms 2>/dev/null
+
+# A tiny window manager keeps focus/stacking sane for full-screen apps.
+if command -v openbox >/dev/null 2>&1; then
+    openbox --sm-disable &
+fi
+
+# Restart the shell if it ever crashes.
+while true; do
+    convergence
+    [ "$?" -eq 0 ] && break
+    sleep 1
+done

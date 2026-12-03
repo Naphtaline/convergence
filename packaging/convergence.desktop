@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Convergence TV
+Comment=Smart-TV shell (controller + couch keyboard)
+Exec=/usr/local/bin/convergence-session
+Type=Application
+DesktopNames=Convergence

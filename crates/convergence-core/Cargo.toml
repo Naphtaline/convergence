@@ -1,0 +1,10 @@
+[package]
+name = "convergence-core"
+description = "Platform logic for the Convergence TV shell: app model, Chromium launch specs, process supervision, controller routing, uinput bridge, IPC."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Deliberately dependency-free (std + a few libc calls) so it builds anywhere and stays tiny.
+[dependencies]

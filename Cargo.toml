@@ -1,0 +1,23 @@
+[workspace]
+members = ["crates/convergence-core", "crates/convergence"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.80"
+repository = "https://example.invalid/convergence"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Small-but-fast build for low-power boxes (Raspberry Pi, N100 mini PCs…):
+#   cargo build --profile small
+[profile.small]
+inherits = "release"
+opt-level = "s"
+lto = true

@@ -1,0 +1,7 @@
+# Let the user logged in at the seat create virtual input devices, so the
+# gamepad can drive web apps (arrow keys, Enter, mouse pointer…).
+#
+#   sudo cp packaging/99-convergence-uinput.rules /etc/udev/rules.d/
+#   echo uinput | sudo tee /etc/modules-load.d/uinput.conf
+#   sudo modprobe uinput && sudo udevadm control --reload && sudo udevadm trigger
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

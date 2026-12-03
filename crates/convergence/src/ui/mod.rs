@@ -1,15 +1,17 @@
-//! The home screen ("Accueil").
+//! The home screen.
 
 mod fonts;
 mod icons;
+pub mod settings;
 mod theme;
 
 use std::f32::consts::TAU;
-use std::sync::mpsc::Receiver;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use convergence_core::apps::{AppEntry, ControllerMode};
+use convergence_core::apps::{AppEntry, AppKind, ControllerMode};
 use convergence_core::clock;
 use convergence_core::input::{Dir, Mode, UiAction};
 use convergence_core::ipc::Command;
@@ -20,7 +22,10 @@ use eframe::egui::{
     Pos2, Rect, Rounding, Sense, Shape, Stroke, TextFormat, ViewportCommand,
 };
 
+use crate::extensions::Source;
+use crate::prefs::Preferences;
 use crate::state::{Shared, UiEvent};
+use settings::{Outcome, SettingsPage};
 use theme::Grid;
 
 pub use fonts::install as install_fonts;
@@ -31,9 +36,17 @@ const TILE_GAP: f32 = 24.0;
 const ROW_X: f32 = 72.0;
 const ROW_Y: f32 = 286.0;
 const ROW_W: f32 = 1136.0;
+/// Grid layout: the welcome title and the rows scroll together in the band
+/// between header and footer; the first row sits where the row layout's is.
+const GRID_Y: f32 = 128.0;
+const GRID_H: f32 = 464.0;
+const GRID_TOP: f32 = ROW_Y - GRID_Y;
+const UPDATE_CHECK_DELAY: Duration = Duration::from_secs(8);
+const UPDATE_RETRY_DELAY: Duration = Duration::from_secs(60);
+const UPDATE_RETRIES: u32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum InputKind {
+pub(crate) enum InputKind {
     Pad,
     Keyboard,
     Mouse,
@@ -45,15 +58,63 @@ struct Toast {
     until: Instant,
 }
 
+/// Texts from config.toml; those left out follow the interface language.
 pub struct Labels {
     pub room: String,
-    pub title: String,
-    pub subtitle: String,
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
     pub controller_label: Option<String>,
+}
+
+impl Labels {
+    fn title(&self) -> String {
+        self.title.clone().unwrap_or_else(|| tr!("home.title"))
+    }
+
+    fn subtitle(&self) -> String {
+        self.subtitle.clone().unwrap_or_else(|| tr!("home.subtitle"))
+    }
+}
+
+/// config.toml and its tiles (read again when the language changes: the
+/// tiles' default names and subtitles are in that language).
+pub struct ConfigFile {
+    pub path: PathBuf,
+    pub apps: Vec<AppEntry>,
+}
+
+/// Where extensions live and where their updates come from.
+/// (Also the translation server: both are network services set in config.toml.)
+pub struct ExtensionSettings {
+    pub dir: PathBuf,
+    pub sources: Vec<Source>,
+    pub translation: crate::translate::Service,
+}
+
+/// Web apps added from Settings, and where they are saved.
+pub struct WebAppsFile {
+    pub path: std::path::PathBuf,
+    pub saved: crate::webapps::Saved,
+}
+
+/// Preferences and where they are saved.
+pub struct PrefsFile {
+    pub path: PathBuf,
+    pub prefs: Preferences,
 }
 
 pub struct LauncherApp {
     labels: Labels,
+    ext: ExtensionSettings,
+    prefs: PrefsFile,
+    /// Kept while closed so running checks/installs still land somewhere.
+    settings: Option<SettingsPage>,
+    settings_open: bool,
+    tx: Sender<UiEvent>,
+    /// Tiles from config.toml; `apps` is these plus the added web apps.
+    config_apps: Vec<AppEntry>,
+    config_path: PathBuf,
+    webapps: WebAppsFile,
     apps: Vec<AppEntry>,
     browser: Option<BrowserSettings>,
     shared: Arc<Shared>,
@@ -62,6 +123,12 @@ pub struct LauncherApp {
     scroll: f32,
     running: Option<usize>,
     launched_at: Option<Instant>,
+    /// Background check for extension updates: a few seconds after start
+    /// (the network may still be coming up at boot), retried if offline.
+    next_update_check: Option<Instant>,
+    /// Tile pictures (site icons), loaded on first draw; `None`: unreadable.
+    images: std::cell::RefCell<std::collections::HashMap<PathBuf, Option<egui::TextureHandle>>>,
+    update_retries: u32,
     toast: Option<Toast>,
     pending_warnings: Vec<String>,
     input: InputKind,
@@ -72,15 +139,29 @@ pub struct LauncherApp {
 impl LauncherApp {
     pub fn new(
         labels: Labels,
-        apps: Vec<AppEntry>,
+        config: ConfigFile,
+        webapps: WebAppsFile,
         browser: Option<BrowserSettings>,
+        ext: ExtensionSettings,
+        prefs: PrefsFile,
         shared: Arc<Shared>,
+        tx: Sender<UiEvent>,
         rx: Receiver<UiEvent>,
         warnings: Vec<String>,
     ) -> Self {
-        let carousel = Carousel::new(apps.len());
+        let config_apps = config.apps;
+        let (apps, _) = crate::webapps::merge(config_apps.clone(), &webapps.saved);
+        let carousel = Carousel::new(apps.len()).with_layout(prefs.prefs.layout());
         LauncherApp {
             labels,
+            ext,
+            prefs,
+            settings: None,
+            settings_open: false,
+            tx,
+            config_apps,
+            config_path: config.path,
+            webapps,
             apps,
             browser,
             shared,
@@ -89,6 +170,9 @@ impl LauncherApp {
             scroll: 0.0,
             running: None,
             launched_at: None,
+            next_update_check: Some(Instant::now() + UPDATE_CHECK_DELAY),
+            images: Default::default(),
+            update_retries: 0,
             toast: None,
             pending_warnings: warnings,
             input: InputKind::Keyboard,
@@ -105,6 +189,18 @@ impl LauncherApp {
     // ── actions ─────────────────────────────────────────────────────────
 
     fn action(&mut self, ctx: &egui::Context, a: UiAction) {
+        if self.settings_open && self.running.is_none() {
+            if let Some(page) = self.settings.as_mut() {
+                let outcome = page.action(a, &self.tx, ctx);
+                let later = page.take_outcome(); // e.g. a broken language file seen on the way
+                self.settings_outcome(ctx, outcome);
+                if let Some(o) = later {
+                    self.settings_outcome(ctx, o);
+                }
+                ctx.request_repaint();
+                return;
+            }
+        }
         match a {
             UiAction::Move(d) => {
                 if self.running.is_none() {
@@ -126,12 +222,188 @@ impl LauncherApp {
         }
     }
 
+    fn settings_outcome(&mut self, ctx: &egui::Context, o: Outcome) {
+        match o {
+            Outcome::Stay => {}
+            Outcome::Close => self.settings_open = false,
+            Outcome::Toast(msg, err) => self.notify(msg, err),
+            Outcome::SetLayout(l) => {
+                self.carousel.set_layout(l);
+                self.scroll = 0.0;
+                self.prefs.prefs.set_layout(l);
+                if let Err(e) = self.prefs.prefs.save(&self.prefs.path) {
+                    self.notify(tr!("file.not_saved", file = self.prefs.path.display(), error = e), true);
+                }
+            }
+            Outcome::SetLanguage(code) => self.set_language(ctx, &code),
+            Outcome::AddLanguage(code) => {
+                let name = crate::i18n::CANDIDATES.iter().find(|(c, _)| *c == code).map_or(code.as_str(), |(_, n)| n);
+                let machine = crate::translate::deepl_target(&code).is_some();
+                match crate::i18n::add_language(&code, name, machine) {
+                    Ok(path) => {
+                        // "~/.config/…": short enough to read on a TV.
+                        let file = path.display().to_string();
+                        let file = match std::env::var("HOME") {
+                            Ok(home) if !home.is_empty() && file.starts_with(&home) => format!("~{}", &file[home.len()..]),
+                            _ => file,
+                        };
+                        if let Some(page) = self.settings.as_mut() {
+                            page.show_added_language(&code);
+                        }
+                        if machine {
+                            self.translate(ctx, &code, path);
+                        } else {
+                            self.notify(tr!("language.added", name = name, file = file), false);
+                        }
+                    }
+                    Err(e) => self.notify(tr!("language.add_failed", name = name, error = e), true),
+                }
+            }
+            Outcome::WebApps(list, msg) => {
+                self.webapps.saved = list;
+                match crate::webapps::save(&self.webapps.path, &self.webapps.saved) {
+                    Ok(()) if msg.is_empty() => {}
+                    Ok(()) => self.notify(msg, false),
+                    Err(e) => self.notify(tr!("file.not_saved", file = self.webapps.path.display(), error = e), true),
+                }
+                self.rebuild_tiles();
+            }
+        }
+    }
+
+    /// Switch the interface language and save it. The config is read again:
+    /// tiles without a name / subtitle of their own get them in the new
+    /// language.
+    fn set_language(&mut self, ctx: &egui::Context, code: &str) {
+        if !crate::i18n::set(code) {
+            return;
+        }
+        // Added earlier but never (fully) translated: try again now.
+        if let Some(path) = crate::i18n::awaiting_translation(code).filter(|_| crate::translate::deepl_target(code).is_some()) {
+            self.translate(ctx, code, path);
+        }
+        self.prefs.prefs.language = code.to_string();
+        if let Err(e) = self.prefs.prefs.save(&self.prefs.path) {
+            self.notify(tr!("file.not_saved", file = self.prefs.path.display(), error = e), true);
+        }
+        self.reload_config_tiles();
+        // A fresh page names the tiles in the new language; one with work
+        // in flight is kept.
+        if !self.settings.as_ref().is_some_and(SettingsPage::busy) {
+            let mut page = self.new_settings_page();
+            page.show_language();
+            self.settings = Some(page);
+        }
+    }
+
+    /// Read config.toml's tiles again, for their default names / subtitles in
+    /// the current language. A file broken since start-up keeps the tiles on
+    /// screen (and says why) rather than falling back to the default ones.
+    fn reload_config_tiles(&mut self) {
+        let loaded = crate::config::load(&self.config_path);
+        if loaded.fallback {
+            if let Some(w) = loaded.warnings.into_iter().next() {
+                self.notify(w, true);
+            }
+            return;
+        }
+        self.config_apps = loaded.apps;
+        self.rebuild_tiles();
+    }
+
+    /// Machine-translate a language file in the background (see translate.rs).
+    fn translate(&mut self, ctx: &egui::Context, code: &str, path: PathBuf) {
+        let name = language_name(code);
+        if crate::translate::start(&self.ext.translation, code, path, self.tx.clone(), ctx.clone()) {
+            self.notify(tr!("translate.started", name = name), false);
+        }
+    }
+
+    /// Home tiles after the added web apps changed (nothing runs meanwhile:
+    /// the settings screen is only shown at home).
+    fn rebuild_tiles(&mut self) {
+        let focused = self.apps.get(self.carousel.focus).map(|a| a.id.clone());
+        let (apps, warnings) = crate::webapps::merge(self.config_apps.clone(), &self.webapps.saved);
+        if let Some(w) = warnings.into_iter().next() {
+            self.notify(w, true);
+        }
+        self.apps = apps;
+        let layout = self.prefs.prefs.layout();
+        self.carousel = Carousel::new(self.apps.len()).with_layout(layout);
+        // Stay on the same tile (the Paramètres one, usually).
+        if let Some(i) = focused.and_then(|id| self.apps.iter().position(|a| a.id == id)) {
+            self.carousel.set(i);
+        }
+        self.scroll = 0.0;
+    }
+
+    fn new_settings_page(&self) -> SettingsPage {
+        let mut page = SettingsPage::open(
+            &self.ext.dir,
+            &self.ext.sources,
+            &self.apps,
+            &self.config_apps,
+            &self.webapps.saved,
+            self.prefs.prefs.layout(),
+        );
+        if let Some(old) = &self.settings {
+            page.carry_over(old); // updates already found stay marked
+        }
+        page
+    }
+
+    /// Start-up check for extension updates (no messages: dots only).
+    fn background_update_check(&mut self, ctx: &egui::Context) {
+        if let Some(page) = self.settings.as_mut() {
+            if page.take_quiet_failure() && self.update_retries < UPDATE_RETRIES {
+                self.update_retries += 1;
+                self.next_update_check = Some(Instant::now() + UPDATE_RETRY_DELAY);
+            }
+        }
+        let Some(at) = self.next_update_check else { return };
+        if Instant::now() < at {
+            return;
+        }
+        if self.settings.as_ref().is_some_and(SettingsPage::busy) {
+            // Something runs (a check, an install, a translation): try a
+            // little later rather than skipping the check for the session.
+            self.next_update_check = Some(Instant::now() + UPDATE_CHECK_DELAY);
+            return;
+        }
+        self.next_update_check = None;
+        // An open page is checked in place: replacing it would send the
+        // user back to the top of the menu.
+        if !(self.settings_open && self.settings.is_some()) {
+            self.settings = Some(self.new_settings_page());
+        }
+        if let Some(page) = self.settings.as_mut() {
+            page.check_updates_quietly(&self.tx, ctx);
+            if self.update_retries == 0 {
+                page.fetch_missing_icons(&self.tx, ctx); // once per start
+            }
+        }
+    }
+
+    fn open_settings(&mut self, ctx: &egui::Context, index: usize) {
+        self.carousel.set(index);
+        // Keep a page with work in flight; otherwise re-read what is installed.
+        if !self.settings.as_ref().is_some_and(SettingsPage::busy) {
+            self.settings = Some(self.new_settings_page());
+        }
+        self.settings_open = true;
+        ctx.request_repaint();
+    }
+
     fn launch(&mut self, ctx: &egui::Context, index: usize) {
         let Some(app) = self.apps.get(index) else { return };
+        if app.kind == AppKind::Settings {
+            self.open_settings(ctx, index);
+            return;
+        }
         let spec = match launch::build(app, self.browser.as_ref()) {
             Ok(s) => s,
             Err(e) => {
-                let msg = format!("Impossible de lancer {} : {e}", app.name);
+                let msg = tr!("launch.failed", name = app.name, error = crate::i18n::launch_error(&e));
                 self.notify(msg, true);
                 return;
             }
@@ -144,6 +416,7 @@ impl LauncherApp {
         let result = self.shared.supervisor.lock().unwrap().launch(index, &name, &spec);
         match result {
             Ok(()) => {
+                self.settings_open = false;
                 self.carousel.set(index);
                 self.running = Some(index);
                 self.launched_at = Some(Instant::now());
@@ -151,9 +424,9 @@ impl LauncherApp {
             }
             Err(e) => {
                 let msg = if e.kind() == std::io::ErrorKind::NotFound {
-                    format!("Impossible de lancer {name} : « {} » est introuvable", spec.program)
+                    tr!("launch.not_found", name = name, program = spec.program)
                 } else {
-                    format!("Impossible de lancer {name} : {e}")
+                    tr!("launch.failed", name = name, error = e)
                 };
                 self.notify(msg, true);
             }
@@ -186,6 +459,8 @@ impl LauncherApp {
                     self.input = InputKind::Pad;
                     if self.running.is_some() {
                         self.returned(ctx);
+                    } else if self.settings_open {
+                        self.settings_open = false;
                     } else {
                         self.carousel.set(0);
                     }
@@ -198,23 +473,45 @@ impl LauncherApp {
                     Command::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
                     Command::Launch(id) => match self.apps.iter().position(|a| a.id == id) {
                         Some(i) => self.launch(ctx, i),
-                        None => self.notify(format!("Appli inconnue : {id}"), true),
+                        None => self.notify(tr!("ipc.unknown_app", id = id), true),
                     },
                 },
                 UiEvent::PadConnected(name) => {
-                    self.notify(format!("Manette connectée : {name}"), false);
+                    self.notify(tr!("pad.connected", name = name), false);
                     self.pad_name = Some(name);
                 }
                 UiEvent::PadDisconnected => {
                     self.pad_name = None;
-                    self.notify("Manette déconnectée", false);
+                    self.notify(tr!("pad.disconnected"), false);
                 }
                 UiEvent::BridgeUnavailable(e) => {
                     self.notify(
-                        format!("La manette ne peut pas piloter cette appli ({e}). Voir README : règle udev uinput."),
+                        tr!("pad.bridge_unavailable", error = e),
                         true,
                     );
                     self.bridge_error = Some(e);
+                }
+                UiEvent::Translated { code, result } => {
+                    let name = language_name(&code);
+                    match result {
+                        Ok(s) if s.kept == 0 => self.notify(tr!("translate.done", name = name, n = s.translated), false),
+                        Ok(s) => self.notify(tr!("translate.done_partly", name = name, n = s.translated, kept = s.kept), false),
+                        Err(e) => self.notify(tr!("translate.failed", name = name, error = e), true),
+                    }
+                    crate::i18n::reload();
+                    if code == crate::i18n::current() {
+                        // Tile names / subtitles in the language just translated.
+                        self.reload_config_tiles();
+                    }
+                }
+                UiEvent::Extension(ev) => {
+                    let msg = self.settings.as_mut().and_then(|page| page.on_event(ev, &self.tx, ctx));
+                    if let Some((msg, err)) = msg {
+                        self.notify(msg, err);
+                    }
+                    if let Some(o) = self.settings.as_mut().and_then(SettingsPage::take_outcome) {
+                        self.settings_outcome(ctx, o);
+                    }
                 }
             }
         }
@@ -229,13 +526,18 @@ impl LauncherApp {
         if let Some(r) = report {
             self.shared.set_mode(Mode::Launcher);
             if !r.requested && r.ran_for < Duration::from_secs(4) && r.code.unwrap_or(0) != 0 {
-                self.notify(format!("{} s'est arrêté (code {})", r.name, r.code.unwrap_or(-1)), true);
+                self.notify(tr!("launch.exited", name = r.name, code = r.code.unwrap_or(-1)), true);
             }
             self.returned(ctx);
         }
     }
 
     fn keyboard(&mut self, ctx: &egui::Context) {
+        // Typing in a text field (settings): keys are text, not shortcuts.
+        if ctx.wants_keyboard_input() {
+            self.input = InputKind::Keyboard;
+            return;
+        }
         let (actions, quit, moved) = ctx.input(|i| {
             let mut a = Vec::new();
             let map = [
@@ -279,27 +581,54 @@ impl LauncherApp {
         let g = Grid::fit(screen);
 
         background(&painter, screen);
-        self.header(&painter, &g);
+        if self.settings_open && self.running.is_none() {
+            self.draw_settings(ui, &painter, &g);
+            return;
+        }
+        let grid = self.carousel.columns.is_some();
+        // Grid: the welcome title is drawn below, scrolling with the tiles.
+        let titles = (!grid).then(|| (self.labels.title(), self.labels.subtitle()));
+        self.header(&painter, &g, &[], titles.as_ref().map(|(t, s)| (t.as_str(), s.as_str())));
 
-        let target = self.carousel.scroll_for(TILE_W, TILE_GAP, ROW_W, self.scroll);
+        let target = if grid {
+            self.carousel.grid_scroll_for(GRID_TOP, TILE_H, TILE_GAP, GRID_H, self.scroll)
+        } else {
+            self.carousel.scroll_for(TILE_W, TILE_GAP, ROW_W, self.scroll)
+        };
         self.scroll = target;
-        let scroll = ctx.animate_value_with_time(egui::Id::new("carousel-scroll"), target, 0.22);
+        let scroll_id = if grid { "grid-scroll" } else { "carousel-scroll" };
+        let scroll = ctx.animate_value_with_time(egui::Id::new(scroll_id), target, 0.22);
+        // Grid rows scroll under the header / above the footer: clip there.
+        let clip = if grid { Rect::from_min_max(g.p(0.0, 110.0), g.p(1280.0, 598.0)).intersect(screen) } else { screen };
+        let tiles_painter = painter.with_clip_rect(clip);
+        if grid {
+            let p = &tiles_painter;
+            let at = |x: f32, y: f32| g.p(x, y - scroll);
+            text(p, at(72.0, 194.0), &self.labels.title(), g.s(56.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
+            text(p, at(74.0, 238.0), &self.labels.subtitle(), g.s(24.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+        }
 
         if self.apps.is_empty() {
-            text(&painter, g.p(ROW_X, ROW_Y + 60.0), "Aucune appli configurée.", g.s(29.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
-            let hint = format!("Ajoute des blocs [[app]] dans {}", convergence_core::paths::config_file().display());
+            text(&painter, g.p(ROW_X, ROW_Y + 60.0), &tr!("home.empty"), g.s(29.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
+            let hint = tr!("home.empty_hint", file = self.config_path.display());
             text(&painter, g.p(ROW_X, ROW_Y + 100.0), &hint, g.s(20.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
         }
 
         // Tiles may slide in from the screen edges, so clip to the screen, not the row.
         let mut clicked = None;
         for i in 0..self.apps.len() {
-            let x = ROW_X + i as f32 * (TILE_W + TILE_GAP) - scroll;
-            let rect = g.r(x, ROW_Y, TILE_W, TILE_H);
-            if rect.max.x < screen.min.x - 50.0 || rect.min.x > screen.max.x + 50.0 {
+            let rect = if grid {
+                let (row, col) = self.carousel.cell(i);
+                let y = ROW_Y + row as f32 * (TILE_H + TILE_GAP) - scroll;
+                g.r(ROW_X + col as f32 * (TILE_W + TILE_GAP), y, TILE_W, TILE_H)
+            } else {
+                g.r(ROW_X + i as f32 * (TILE_W + TILE_GAP) - scroll, ROW_Y, TILE_W, TILE_H)
+            };
+            if !rect.expand(g.s(20.0)).intersects(clip) {
                 continue;
             }
-            let resp = ui.interact(rect, egui::Id::new(("tile", i)), Sense::click());
+            // Only the visible part of a tile reacts to the mouse.
+            let resp = ui.interact(rect.intersect(clip), egui::Id::new(("tile", i)), Sense::click());
             if self.input == InputKind::Mouse && resp.hovered() && self.running.is_none() {
                 self.carousel.set(i);
             }
@@ -308,7 +637,7 @@ impl LauncherApp {
             }
             let focused = i == self.carousel.focus;
             let t = ctx.animate_bool_with_time(egui::Id::new(("focus", i)), focused, 0.14);
-            self.tile(&painter, &self.apps[i], rect, t, self.running == Some(i));
+            self.tile(&tiles_painter, &self.apps[i], rect, t, self.running == Some(i));
         }
         if let Some(i) = clicked {
             self.input = InputKind::Mouse;
@@ -330,15 +659,56 @@ impl LauncherApp {
         ctx.output_mut(|o| o.cursor_icon = cursor);
     }
 
-    fn header(&self, p: &Painter, g: &Grid) {
+    fn draw_settings(&mut self, ui: &mut egui::Ui, painter: &Painter, g: &Grid) {
+        let ctx = ui.ctx().clone();
+        let (crumbs, title, subtitle) = self
+            .settings
+            .as_ref()
+            .map(SettingsPage::titles)
+            .unwrap_or_else(|| (vec![tr!("settings.title")], tr!("settings.title"), String::new()));
+        let crumbs: Vec<&str> = crumbs.iter().map(String::as_str).collect();
+        self.header(painter, g, &crumbs, Some((&title, &subtitle)));
+        let input = self.input;
+        let clicked = self.settings.as_mut().and_then(|page| page.draw(ui, painter, g, input));
+        let submitted = self.settings.as_mut().and_then(|page| page.take_submit(&self.tx, &ctx));
+        if let Some(o) = submitted {
+            self.settings_outcome(&ctx, o);
+        }
+        if let Some(idx) = clicked {
+            self.input = InputKind::Mouse;
+            if let Some(page) = self.settings.as_mut() {
+                page.focus_item(idx);
+            }
+            self.action(&ctx, UiAction::Activate);
+        }
+        self.footer(painter, g);
+        self.draw_toast(painter, g);
+        let cursor = if self.input == InputKind::Mouse { CursorIcon::Default } else { CursorIcon::None };
+        ctx.output_mut(|o| o.cursor_icon = cursor);
+    }
+
+    /// Top bar: shell name, then the menu path when in a sub-menu
+    /// ("CONVERGENCE UI › SETTINGS › EXTENSIONS"); clock on the right.
+    /// `titles`: big title + subtitle, if the page shows them.
+    fn header(&self, p: &Painter, g: &Grid, crumbs: &[&str], titles: Option<(&str, &str)>) {
         p.circle_filled(g.p(77.0, 67.0), g.s(5.0), theme::FOCUS);
-        text(p, g.p(93.0, 74.0), &self.labels.room, g.s(19.0), true, theme::TEXT, Align2::LEFT_BOTTOM, g.s(4.0));
+        let root_color = if crumbs.is_empty() { theme::TEXT } else { theme::MUTED };
+        let mut end = text(p, g.p(93.0, 74.0), &self.labels.room.to_uppercase(), g.s(19.0), true, root_color, Align2::LEFT_BOTTOM, g.s(4.0));
+        for (i, crumb) in crumbs.iter().enumerate() {
+            let last = i + 1 == crumbs.len();
+            let sep = text(p, pos2(end.max.x + g.s(10.0), g.p(0.0, 74.0).y), "›", g.s(22.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+            let color = if last { theme::TEXT } else { theme::MUTED };
+            let at = pos2(sep.max.x + g.s(10.0), g.p(0.0, 74.0).y);
+            end = text(p, at, &crumb.to_uppercase(), g.s(19.0), true, color, Align2::LEFT_BOTTOM, g.s(3.0));
+        }
         let now = clock::now();
         text(p, g.p(1208.0, 76.0), &now.hhmm(), g.s(25.0), false, theme::MUTED, Align2::RIGHT_BOTTOM, 0.0);
-        text(p, g.p(1208.0 - 90.0, 74.0), &now.french_date(), g.s(18.0), false, theme::MUTED.gamma_multiply(0.7), Align2::RIGHT_BOTTOM, 0.0);
+        text(p, g.p(1208.0 - 90.0, 74.0), &crate::i18n::date(&now), g.s(18.0), false, theme::MUTED.gamma_multiply(0.7), Align2::RIGHT_BOTTOM, 0.0);
         p.line_segment([g.p(72.0, 104.0), g.p(1208.0, 104.0)], Stroke::new(g.s(1.0), theme::LINE));
-        text(p, g.p(72.0, 194.0), &self.labels.title, g.s(56.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
-        text(p, g.p(74.0, 238.0), &self.labels.subtitle, g.s(24.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+        if let Some((title, subtitle)) = titles {
+            text(p, g.p(72.0, 194.0), title, g.s(56.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
+            text(p, g.p(74.0, 238.0), subtitle, g.s(24.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+        }
     }
 
     fn tile(&self, p: &Painter, app: &AppEntry, rect: Rect, t: f32, running: bool) {
@@ -357,18 +727,59 @@ impl LauncherApp {
         p.rect(rect, radius, fill, stroke);
 
         let local = theme::local(rect.min, k);
-        icons::draw(p, &local, app.icon, pal.icon);
-        text(p, local.p(27.0, 131.0), &app.name, local.s(29.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
-        text(p, local.p(28.0, 168.0), &app.subtitle, local.s(18.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+        // A site icon, unless the service has a drawn logo (crisper).
+        let picture = app.image.as_deref().filter(|_| !icons::is_logo(app.icon)).and_then(|path| self.image(p.ctx(), path));
+        match picture {
+            Some(tex) => {
+                let r = local.r(27.0, 30.0, 50.0, 50.0);
+                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                p.image(tex.id(), r, uv, Color32::WHITE);
+            }
+            None => icons::draw(p, &local, app.icon, pal.icon),
+        }
+        // Long names / subtitles (or long words in some languages) end in "…".
+        let room = local.s(TILE_W - 54.0);
+        let name = fit(p, &app.name, local.s(29.0), true, room);
+        text(p, local.p(27.0, 131.0), &name, local.s(29.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
+        let subtitle = fit(p, &app.subtitle, local.s(18.0), false, room);
+        text(p, local.p(28.0, 168.0), &subtitle, local.s(18.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+        let updates = if app.kind == AppKind::Settings { self.settings.as_ref().map_or(0, SettingsPage::updates) } else { 0 };
+        if updates > 0 {
+            // Extension updates found: the way to them starts here.
+            p.circle_filled(local.p(TILE_W - 32.0, 42.0), local.s(7.0), theme::UPDATE);
+            let label = tr!("home.updates", n = updates);
+            text(p, local.p(TILE_W - 48.0, 48.0), &label, local.s(16.0), false, theme::MUTED, Align2::RIGHT_BOTTOM, 0.0);
+        }
         if running {
             p.circle_filled(local.p(TILE_W - 32.0, 42.0), local.s(6.0), pal.icon);
-            text(p, local.p(TILE_W - 46.0, 48.0), "En cours", local.s(16.0), false, theme::MUTED, Align2::RIGHT_BOTTOM, 0.0);
+            text(p, local.p(TILE_W - 46.0, 48.0), &tr!("home.running"), local.s(16.0), false, theme::MUTED, Align2::RIGHT_BOTTOM, 0.0);
         }
+    }
+
+    /// Texture for a tile picture, read once (a missing file is not retried).
+    fn image(&self, ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
+        let mut cache = self.images.borrow_mut();
+        cache
+            .entry(path.to_path_buf())
+            .or_insert_with(|| {
+                let img = image::open(path).ok()?.into_rgba8();
+                let size = [img.width() as usize, img.height() as usize];
+                let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                Some(ctx.load_texture(path.display().to_string(), color, egui::TextureOptions::LINEAR))
+            })
+            .clone()
     }
 
     fn footer(&self, p: &Painter, g: &Grid) {
         p.line_segment([g.p(72.0, 602.0), g.p(1208.0, 602.0)], Stroke::new(g.s(1.0), theme::LINE));
-        let (open, back) = if self.running.is_some() { ("Fermer l'appli", "Fermer l'appli") } else { ("Ouvrir", "Retour") };
+        let (open, back) = if self.running.is_some() {
+            (tr!("footer.close_app"), tr!("footer.close_app"))
+        } else if self.settings_open {
+            (tr!("footer.choose"), self.settings.as_ref().map_or_else(|| tr!("footer.back"), SettingsPage::back_label))
+        } else {
+            (tr!("footer.open"), tr!("footer.back"))
+        };
+        let (open, back) = (open.as_str(), back.as_str());
         let right = match self.input {
             InputKind::Pad => {
                 let x = glyph_button(p, g, 91.0, "A", &theme::BTN_A);
@@ -379,17 +790,17 @@ impl LauncherApp {
                 self.pad_name
                     .clone()
                     .or_else(|| self.labels.controller_label.clone())
-                    .unwrap_or_else(|| "Manette".into())
+                    .unwrap_or_else(|| tr!("footer.controller"))
             }
             InputKind::Keyboard | InputKind::Mouse => {
-                let end = keycap(p, g, 72.0, "Entrée");
+                let end = keycap(p, g, 72.0, &tr!("key.enter"));
                 let e2 = text(p, g.p(end + 12.0, 656.0), open, g.s(22.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
                 let bx = (e2.max.x - g.origin.x) / g.k + 40.0;
-                let end2 = keycap(p, g, bx, "Échap");
+                let end2 = keycap(p, g, bx, &tr!("key.escape"));
                 text(p, g.p(end2 + 12.0, 656.0), back, g.s(22.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
                 match &self.pad_name {
-                    Some(n) => format!("Clavier · pavé tactile · {n}"),
-                    None => "Clavier · pavé tactile".into(),
+                    Some(n) => format!("{} · {n}", tr!("footer.keyboard")),
+                    None => tr!("footer.keyboard"),
                 }
             }
         };
@@ -427,7 +838,7 @@ impl LauncherApp {
         icons::draw(p, &theme::local(card.min + vec2(g.s(10.0), g.s(10.0)), g.k), app.icon, pal.icon);
 
         let starting = self.launched_at.map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false);
-        let title = if starting { format!("Lancement de {}…", app.name) } else { format!("{} est ouvert", app.name) };
+        let title = if starting { tr!("overlay.starting", name = app.name) } else { tr!("overlay.open", name = app.name) };
         let c = |x: f32, y: f32| pos2(card.min.x + g.s(x), card.min.y + g.s(y));
         text(p, c(110.0, 78.0), &title, g.s(34.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
         if starting {
@@ -436,19 +847,19 @@ impl LauncherApp {
             ui.ctx().request_repaint();
         }
         let detail = match app.controller {
-            ControllerMode::Keyboard if self.bridge_error.is_none() => "La manette pilote l'appli : stick droit = souris, RT = clic.",
-            ControllerMode::Keyboard => "Pilotage manette indisponible : utilise clavier et pavé tactile.",
-            ControllerMode::Passthrough => "L'appli gère elle-même la manette.",
+            ControllerMode::Keyboard if self.bridge_error.is_none() => tr!("overlay.pad_bridge"),
+            ControllerMode::Keyboard => tr!("overlay.pad_unavailable"),
+            ControllerMode::Passthrough => tr!("overlay.pad_passthrough"),
         };
-        text(p, c(110.0, 118.0), detail, g.s(20.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
-        text(p, c(110.0, 168.0), "Revenir à l'accueil :", g.s(20.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
-        text(p, c(110.0, 198.0), "bouton Guide · ou maintenir Back puis Start · ou `convergence home`", g.s(19.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+        text(p, c(110.0, 118.0), &detail, g.s(20.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+        text(p, c(110.0, 168.0), &tr!("overlay.home_title"), g.s(20.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
+        text(p, c(110.0, 198.0), &tr!("overlay.home_how"), g.s(19.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
 
-        // "A  Fermer l'appli et revenir" — also clickable.
+        // "A  Close the app and go back" — also clickable.
         let center = c(128.0, 254.0);
         p.circle(center, g.s(18.0), theme::BTN_A.fill, Stroke::new(g.s(1.0), theme::BTN_A.stroke));
         text(p, center + vec2(0.0, g.s(7.0)), "A", g.s(20.0), true, theme::BTN_A.text, Align2::CENTER_BOTTOM, 0.0);
-        let label = text(p, c(160.0, 262.0), "Fermer l'appli et revenir", g.s(22.0), false, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
+        let label = text(p, c(160.0, 262.0), &tr!("overlay.close"), g.s(22.0), false, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
         let hit = Rect::from_min_max(center - vec2(g.s(24.0), g.s(24.0)), label.max + vec2(g.s(12.0), g.s(8.0)));
         ui.interact(hit, egui::Id::new("overlay-close"), Sense::click()).clicked()
     }
@@ -457,6 +868,7 @@ impl LauncherApp {
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
+        self.background_update_check(ctx);
         self.poll_app(ctx);
         self.keyboard(ctx);
         egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| self.draw(ui));
@@ -493,6 +905,33 @@ fn background(p: &Painter, screen: Rect) {
 
 /// Draw text with its *baseline* at `pos.y` (like SVG). Returns its rect.
 #[allow(clippy::too_many_arguments)]
+/// A language's own name ("Deutsch"), else its code.
+fn language_name(code: &str) -> String {
+    crate::i18n::available().into_iter().find(|(c, _)| c == code).map_or_else(|| code.to_string(), |(_, n)| n)
+}
+
+/// `s`, cut with "…" so that it is at most `max_w` wide.
+fn fit(p: &Painter, s: &str, size: f32, bold: bool, max_w: f32) -> String {
+    let family = if bold { FontFamily::Name(fonts::BOLD.into()) } else { FontFamily::Proportional };
+    let width = |t: &str| p.layout_no_wrap(t.to_string(), FontId::new(size, family.clone()), Color32::WHITE).size().x;
+    if width(s) <= max_w {
+        return s.to_string();
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let (mut lo, mut hi) = (0, chars.len());
+    // Longest prefix that fits with the ellipsis.
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        let t: String = chars[..mid].iter().collect::<String>().trim_end().to_string() + "…";
+        if width(&t) <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    chars[..lo].iter().collect::<String>().trim_end().trim_end_matches(',').to_string() + "…"
+}
+
 fn text(p: &Painter, pos: Pos2, s: &str, size: f32, bold: bool, color: Color32, align: Align2, spacing: f32) -> Rect {
     let family = if bold { FontFamily::Name(fonts::BOLD.into()) } else { FontFamily::Proportional };
     let mut job = LayoutJob::default();

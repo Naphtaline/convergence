@@ -78,5 +78,76 @@ pub fn draw(p: &Painter, g: &Grid, icon: Icon, color: Color32) {
                 p.rect_stroke(g.r(x, y, 18.0, 18.0), Rounding::same(g.s(5.0)), st);
             }
         }
+        Icon::Settings => {
+            // Gear: 8 teeth around a ring, hollow centre.
+            let (cx, cy) = (51.0, 54.0);
+            let pts: Vec<(f32, f32)> = (0..64)
+                .map(|i| {
+                    let a = i as f32 / 64.0 * TAU;
+                    // Square-ish teeth: outer radius on 3/8 of each 1/8 turn.
+                    let phase = (a / TAU * 8.0).fract();
+                    let r = if (0.3..0.7).contains(&phase) { 21.0 } else { 16.5 };
+                    (cx + r * a.cos(), cy + r * a.sin())
+                })
+                .collect();
+            closed(&pts);
+            p.circle_stroke(g.p(cx, cy), g.s(7.0), st);
+        }
+        Icon::YouTube | Icon::Spotify | Icon::Kodi | Icon::Crunchyroll => logo(p, g, icon),
+    }
+}
+
+/// Drawn brand logos (preferred over a downloaded site icon).
+pub fn is_logo(icon: Icon) -> bool {
+    matches!(icon, Icon::YouTube | Icon::Spotify | Icon::Kodi | Icon::Crunchyroll)
+}
+
+/// Simplified service logos, filled, in each brand's own colours (the tile
+/// accent is ignored). Same ~50×44 footprint as the pictograms above.
+fn logo(p: &Painter, g: &Grid, icon: Icon) {
+    let rgb = |r, gr, b| Color32::from_rgb(r, gr, b);
+    let poly = |pts: &[(f32, f32)], fill: Color32| {
+        p.add(Shape::convex_polygon(pts.iter().map(|&(x, y)| g.p(x, y)).collect(), fill, Stroke::NONE));
+    };
+    match icon {
+        Icon::YouTube => {
+            p.rect_filled(g.r(25.0, 38.0, 54.0, 38.0), Rounding::same(g.s(10.0)), rgb(0xff, 0x00, 0x00));
+            poly(&[(46.0, 47.0), (61.0, 57.0), (46.0, 67.0)], Color32::WHITE);
+        }
+        Icon::Spotify => {
+            p.circle_filled(g.p(52.0, 56.0), g.s(22.0), rgb(0x1e, 0xd7, 0x60));
+            // Three sound waves, widest on top, bowing upwards.
+            let ink = rgb(0x12, 0x12, 0x12);
+            for (y, half, w) in [(50.0, 14.0, 4.2), (58.0, 12.0, 3.5), (65.5, 10.0, 2.8)] {
+                let pts: Vec<_> = (0..=16)
+                    .map(|i| {
+                        let u = i as f32 / 16.0 * 2.0 - 1.0; // -1..1
+                        // Right end a little lower than the left, like the logo.
+                        g.p(52.0 + u * half, y - 5.0 * (1.0 - u * u) + 1.5 * u)
+                    })
+                    .collect();
+                p.add(Shape::line(pts.clone(), Stroke::new(g.s(w), ink)));
+                for end in [pts[0], pts[16]] {
+                    p.circle_filled(end, g.s(w / 2.0), ink);
+                }
+            }
+        }
+        Icon::Kodi => {
+            // Four diamonds arranged in a larger diamond.
+            let blue = rgb(0x17, 0xb2, 0xe7);
+            let (cx, cy, d, gap) = (52.0, 56.0, 10.0, 11.5);
+            for (ox, oy) in [(0.0, -gap), (gap, 0.0), (0.0, gap), (-gap, 0.0)] {
+                let (x, y) = (cx + ox, cy + oy);
+                poly(&[(x, y - d), (x + d, y), (x, y + d), (x - d, y)], blue);
+            }
+        }
+        Icon::Crunchyroll => {
+            // Orange disc, white crescent, orange "eye" towards the top right.
+            let orange = rgb(0xf4, 0x75, 0x21);
+            p.circle_filled(g.p(52.0, 56.0), g.s(22.0), orange);
+            p.circle_filled(g.p(55.0, 54.0), g.s(13.5), Color32::WHITE);
+            p.circle_filled(g.p(59.5, 50.0), g.s(7.0), orange);
+        }
+        _ => {}
     }
 }

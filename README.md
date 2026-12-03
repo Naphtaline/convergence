@@ -10,7 +10,8 @@ installed applications.
 
 ## Status — v0.1 "basic UI"
 
-- ✅ Home screen matching the mockup: SALON header, clock and date, "Accueil", tile carousel, A/B hint footer
+- ✅ Home screen matching the mockup: SALON header, clock and date, "Home", tile carousel, A/B hint footer
+- ✅ Interface in English (default), French or Spanish, switchable live; any other language is one TOML file away
 - ✅ Controller, keyboard and mouse navigation (the hints follow the last input used; the cursor hides itself)
 - ✅ Three app kinds: `native`, `webapp` (chrome-less Chromium window), `browser`
 - ✅ Gamepad → keyboard/mouse bridge inside apps (uinput), per-app opt-out for apps with native pad support (Kodi)
@@ -43,7 +44,7 @@ crates/
   convergence-core/   std-only, unit-tested, no GUI
     apps.rs           tile model + validation (native | webapp | browser)
     launch.rs         AppEntry → command line (Chromium flags, browser discovery)
-    supervisor.rs     one foreground app, process groups, SIGTERM→SIGKILL
+    supervisor.rs     one foreground app, process groups, clean close→SIGTERM→SIGKILL
     input.rs          Router: pad → launcher actions OR key/mouse events
     uinput.rs         virtual keyboard + virtual mouse (/dev/uinput)
     ipc.rs            unix socket: show | home | quit | launch <id>
@@ -52,6 +53,14 @@ crates/
     ui/               egui home screen (1280×720 design grid, scaled to the screen)
     gamepad.rs        gilrs thread → Router → UI or uinput
     config.rs         ~/.config/convergence/config.toml
+    i18n.rs           translations: tr!("key"), plurals, fallback to English
+    translate.rs      machine translation of added languages (DeepL)
+    extensions.rs     extension list, search, install/update (Web Store, GitHub)
+    ui/settings.rs    Settings menu and its pages
+    hotkey.rs         Esc on a real keyboard → home (XInput2 raw events)
+    webapps.rs        web app tiles added from Settings (webapps.toml)
+    wmclose.rs        clean close (WM_DELETE_WINDOW) so browsers save logins
+    locales/          en.toml, fr.toml, es.toml (built into the binary)
 ```
 
 Threads: **UI** (egui, repaints only when needed: ~1 fps when idle, for the
@@ -128,6 +137,8 @@ stacking, and restarts the shell if it crashes.
 | **Guide**, or hold **Back** + press **Start** | – | **close app, back home** |
 
 Keyboard on the home screen: arrows, Enter/Space, Esc/Backspace, Ctrl+Q to quit.
+In an app, **Esc** on a real keyboard closes it and goes back home (X11; the
+pad's B button still sends Escape *to* the app).
 Mouse: hover to focus, click to open. For a keyboard "home" key, bind
 `convergence home` to a shortcut in your window manager (e.g. Super+Esc).
 
@@ -139,25 +150,161 @@ Mouse: hover to focus, click to open. For a keyboard "home" key, bind
 ```toml
 [[app]]
 name = "YouTube"
-subtitle = "Vue web intégrée"
-kind = "webapp"                         # native | webapp | browser
+subtitle = "TV interface"                # optional (web app: its site)
+kind = "webapp"                         # native | webapp | browser | settings
 url = "https://www.youtube.com/tv"
 user_agent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) …"   # optional
-icon = "play"                           # film music play globe tv gamepad folder app
+icon = "youtube"                        # film music play globe tv gamepad folder app,
+                                        # or a logo: youtube spotify kodi crunchyroll
 color = "rose"                          # cyan green rose indigo amber violet
 controller = "keyboard"                 # or "passthrough" (app reads the pad itself)
 back = "escape"                         # or "browser" (Alt+Left)
 args = []                               # extra command-line args
+extensions = ["ublock-origin-lite"]     # webapp/browser: unpacked extensions in
+                                        # ~/.local/share/convergence/extensions/
 # id = "youtube"                        # defaults to a slug of the name
 ```
 
-Global keys: `room`, `title`, `subtitle`, `controller_label`, `browser`
+### Settings tile and extensions
+
+A tile with `kind = "settings"` opens **Settings**, a menu of sections
+(the top-left label shows the path, e.g. `CONVERGENCE UI › SETTINGS › EXTENSIONS`):
+
+- **Display**: home screen tiles as one horizontal row, or a grid 4 tiles
+  wide scrolling vertically (the welcome title scrolls with it). Both layouts
+  are cards: move between them like home tiles, A picks one, and the one in
+  use is marked *Active*. Saved in `~/.config/convergence/preferences.toml`
+  (written by the shell; `config.toml` is never rewritten).
+- **Language**: English, Français, Español, plus any language added as a
+  file (see *Translating* below). A switches at once; saved in
+  `preferences.toml`. *Add a language…* at the end of the list offers ~30
+  more (Deutsch, Italiano, Português, Polski, Русский…): picking one creates
+  `~/.config/convergence/locales/<code>.toml` holding the English texts and
+  has DeepL translate it in the background (see below). Reopening the
+  page re-reads the files and shows how much of each is translated;
+  untranslated texts show in English.
+- **Web apps**: turn any site into a home tile. *Add* takes a
+  link (`https://www.arte.tv`, `netflix.com`…), optionally after a name
+  (`Ma radio https://radio.example.org`); otherwise the name comes from the
+  address. Right after, the site's icon is fetched in the background (the
+  page's `apple-touch-icon` / `icon` links, its web manifest, then
+  `/favicon.ico`; SVG is skipped), saved in
+  `~/.local/share/convergence/icons/`, and the tile takes it and its main
+  colour (known services keep their drawn logo); added apps still without
+  an icon get theirs at the next start, with the update check. The tile is
+  an ordinary web app (full screen, own profile so logins are kept, B = back
+  in history), placed before Settings. The list shows every web app tile, those from
+  `config.toml` included. **A** twice on an added site removes its tile (its
+  browser profile is kept); on a `config.toml` one it hides the tile from the
+  home screen, and **A** on a hidden one shows it again (`config.toml` itself
+  is left untouched). Saved in `~/.config/convergence/webapps.toml`.
+- **Browser extensions**: the extensions in
+  `~/.local/share/convergence/extensions/` with their version, origin and the
+  tiles using them. *Check for updates* asks the Chrome Web Store /
+  GitHub for the latest versions; **A** on an extension installs its update.
+  A few seconds after the shell starts, it checks for updates in the
+  background (retried a few times if the network isn't up yet, no messages).
+  Updates found are marked with an orange dot on the Settings tile, the
+  *Browser extensions* menu entry and the extension itself, which the
+  page opens on.
+- **› Add an extension**: one field (keyboard needed). Type a **name**
+  to search the Chrome Web Store and pick a result with **A** (each result
+  shows its publisher: the verified site at once, then the name from the
+  extension's store page, fetched in the background), or paste a Web
+  Store link / id or a GitHub `owner/repo` to install directly. The search
+  reads the store's public search page (there is no search API), in the
+  interface language: if Google changes it, links and ids keep working.
+
+The **browser** tile loads every installed extension; **web app** tiles only
+load those listed in their `extensions = [...]`. Installs and updates are
+staged and swapped in only when complete, so a failed download leaves the
+current version untouched; each folder remembers its origin in
+`.convergence-source.json`. Needs `curl` and `unzip`. Only Manifest V3
+extensions work in current Chromium.
+
+Origins can also be pinned in the config:
+
+```toml
+[[extension]]
+id = "ublock-origin-lite"               # folder name, used in `extensions = [...]`
+name = "uBlock Origin Lite"             # optional, else read from manifest.json
+github = "uBlockOrigin/uBOL-home"       # repository publishing releases…
+asset = ".chromium.zip"                 # …and the end of the release file name
+# webstore = "ddkjiahejlhfcafbddmgiahcphecmpfh"   # or a Chrome Web Store id
+```
+
+Global keys: `room` (top-left label, default "Convergence UI"), `title`, `subtitle`, `controller_label`
+(left out: in the interface language), `browser`
 (executable name or path; auto-detects chromium / google-chrome / brave / edge),
 `chromium_args` (e.g. `["--enable-features=VaapiVideoDecodeLinuxGL"]` for
 hardware video decoding).
 
 Invalid tiles are skipped and reported on screen; a broken file falls back to
 the default layout.
+
+Texts left out of `config.toml` follow the interface language: the home
+title and subtitle, the browser and settings tiles' names (`name` is
+optional for those two; their `id` stays `browser` / `settings`, so the
+browser profile doesn't change with the language) and tile subtitles (a web
+app's is its site). Texts written in the file are shown as written.
+
+## Translating
+
+Every text on screen except names (apps, extensions, sites) comes from a
+language file. English, French and Spanish are built in
+(`crates/convergence/locales/`); English is the default, and any text
+missing in a language shows in English.
+
+To add a language without recompiling, use **Settings › Language › Add a
+language…**, or copy [`en.toml`](crates/convergence/locales/en.toml) to
+`~/.config/convergence/locales/<code>.toml` (e.g. `de.toml`) and set
+`[meta] name` to the language's own name ("Deutsch"). Translate the texts,
+reopen **Settings › Language** (no restart needed) and pick it. Plurals
+have two forms, `one` and `other`: languages with more (Polish, Russian…)
+have to make do with those two. A file named after a built-in
+language (`fr.toml`) changes only the texts it contains. The format:
+
+```toml
+[meta]
+name = "Deutsch"
+plural = "0-1"        # only if 0 takes the singular, as in French
+
+[home]
+title = "Startseite"
+empty_hint = "Füge [[app]]-Blöcke in {file} hinzu"     # {file}: keep, move freely
+updates = { one = "Update", other = "{n} Updates" }   # forms for the number {n}
+```
+
+### Automatic translation
+
+A language added from **Settings › Language › Add a language…** is
+translated by [DeepL](https://www.deepl.com/pro-api), in the background,
+with its progress on the language's row (about a minute). The list says
+which languages DeepL offers; the others (Basque, Breton, Catalan,
+Croatian, Galician, Icelandic, Occitan, Serbian, Swahili, Vietnamese) are
+created in English, to translate by hand. A free DeepL key (500,000
+characters a month; a language uses about 10,000) goes in `config.toml`:
+
+```toml
+[translation]
+key = "…:fx"     # free keys end in :fx; paid keys work too
+pause = 1        # seconds between requests
+```
+
+Texts go in batches of up to 50 with a pause in between, described to
+DeepL as TV interface texts, in the informal register. `{placeholders}`
+travel as XML tags DeepL leaves in place, and a translation that still
+loses one stays in English. Only texts still identical to English are sent,
+so corrections made by hand are kept, and the file is saved after each
+batch. When done, `[meta] translated_by = "DeepL"` is written; if a run
+stops (no key, quota used up, offline), choosing the language again
+resumes it. A busy server or a network hiccup is retried after 30 s, a few
+times. The key is passed to `curl` through stdin, never on its command line.
+
+A file with a mistake is reported on screen at start-up and skipped. To ship
+a language with the program, add the file to `locales/` and to `BUILT_IN` in
+`i18n.rs`; `cargo test` checks that it has every key with the same
+`{placeholders}` as English.
 
 ## Roadmap ideas
 

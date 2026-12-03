@@ -1,0 +1,266 @@
+# Convergence — English (the default language, and the fallback for any
+# text missing in another language).
+#
+# To translate Convergence: copy this file to
+# ~/.config/convergence/locales/<code>.toml (e.g. de.toml), set [meta] name,
+# translate the texts, then pick the language in Settings › Language.
+#   - {name} is replaced by a value: keep it, move it where your grammar wants.
+#   - { one = "…", other = "…" } picks the form for the number {n}; "one" may
+#     spell the number out. [meta] plural = "0-1" if 0 takes the singular.
+#   - A key left out shows in English.
+# Names (apps, extensions, sites…) are never translated.
+
+[meta]
+name = "English"
+
+[date]
+format = "{weekday}, {month} {day}"
+
+[date.weekday]
+sunday = "Sunday"
+monday = "Monday"
+tuesday = "Tuesday"
+wednesday = "Wednesday"
+thursday = "Thursday"
+friday = "Friday"
+saturday = "Saturday"
+
+[date.month]
+january = "January"
+february = "February"
+march = "March"
+april = "April"
+may = "May"
+june = "June"
+july = "July"
+august = "August"
+september = "September"
+october = "October"
+november = "November"
+december = "December"
+
+[home]
+title = "Home"
+subtitle = "Pick an app with the controller."
+empty = "No apps configured."
+empty_hint = "Add [[app]] blocks to {file}"
+running = "Running"
+updates = { one = "Update", other = "{n} updates" }
+
+[tile]
+browser = "Browser"
+browser_subtitle = "Web browser"
+settings_subtitle = "Display, language, apps"
+native_subtitle = "Application"
+
+[footer]
+open = "Open"
+back = "Back"
+back_home = "Back to home"
+choose = "Select"
+close_app = "Close the app"
+controller = "Controller"
+keyboard = "Keyboard · touchpad"
+
+[key]
+enter = "Enter"
+escape = "Esc"
+
+[overlay]
+starting = "Starting {name}…"
+open = "{name} is open"
+pad_bridge = "The controller drives the app: right stick = mouse, RT = click."
+pad_unavailable = "Controller unavailable in apps: use the keyboard and touchpad."
+pad_passthrough = "The app handles the controller itself."
+home_title = "Back to home:"
+home_how = "Guide button · or hold Back then press Start · or `convergence home`"
+close = "Close the app and go back"
+
+[pad]
+connected = "Controller connected: {name}"
+disconnected = "Controller disconnected"
+bridge_unavailable = "The controller can't drive this app ({error}). See the README: uinput udev rule."
+
+[launch]
+failed = "Can't open {name}: {error}"
+not_found = "Can't open {name}: “{program}” not found"
+exited = "{name} stopped (code {code})"
+no_browser = "no Chromium browser found (install chromium or set `browser` in the config)"
+no_browser_warning = "No Chromium browser found: web apps won't open."
+empty_command = "empty command"
+not_a_program = "this tile doesn't open a program"
+
+[ipc]
+unknown_app = "Unknown app: {id}"
+
+[file]
+not_saved = "Not saved ({file}): {error}"
+error_in = "Error in {file}: {error}"
+unreadable = "Can't read {file}: {error}"
+
+[config]
+unreadable = "Can't read the config ({error}): default configuration"
+error = "Error in config.toml: {error} — default configuration"
+bad_tile = "Tile “{name}”: {problem}"
+
+[config.problem]
+name_required = "`name` is required"
+empty_command = "native apps need a non-empty `command` list"
+webapp_url = "web apps need a `url` starting with http://, https:// or file:// (got “{value}”)"
+invalid_url = "invalid `url` “{value}”"
+unknown_kind = "unknown kind “{value}” (expected native, webapp, browser or settings)"
+unknown_icon = "unknown icon “{value}”"
+unknown_color = "unknown color “{value}”"
+unknown_controller = "unknown controller mode “{value}”"
+unknown_back = "unknown back key “{value}”"
+extensions = "`extensions` only applies to web apps and the browser"
+
+[common]
+add = "Add"
+active = "Active"
+error = "Error: {error}"
+name_error = "{name}: {error}"
+
+[settings]
+title = "Settings"
+subtitle = "Convergence settings"
+
+[menu]
+display_detail = "Home screen tiles: {layout}"
+web_none = "Add a site as a home screen tile"
+web_tiles = { one = "1 tile: {names}", other = "{n} tiles: {names}" }
+web_hidden = { one = "1 hidden", other = "{n} hidden" }
+ext_none = "No extensions installed"
+ext_installed = { one = "1 installed: {names}", other = "{n} installed: {names}" }
+ext_updates = { one = "1 update available · {detail}", other = "{n} updates available · {detail}" }
+
+[display]
+title = "Display"
+subtitle = "Home screen layout"
+row = "Horizontal row"
+row_detail = "One row scrolling sideways"
+grid = "Grid ({n} columns)"
+grid_detail = "A grid scrolling up and down"
+
+[language]
+title = "Language"
+subtitle = "Language of the interface"
+built_in = "Built in · {code}"
+from_file = "{file} · {percent} % translated"
+use = "A: use"
+add_button = "Add a language…"
+add_button_detail = "Creates a file to translate, starting from English"
+add_title = "Add a language"
+add_subtitle = "Becomes a file to translate; its texts show in English until then"
+a_add = "A: add"
+added = "{name} added: translate {file}, then pick it here."
+add_failed = "Can't add {name}: {error}"
+add_auto = "{code} · translated automatically by DeepL"
+add_manual = "{code} · to translate by hand (DeepL doesn't offer it)"
+
+[translate]
+started = "Translating {name} with DeepL: about a minute, carry on meanwhile."
+running = "{file} · translating with DeepL… {percent} %"
+done = { one = "{name} translated by DeepL (1 text). Corrections: in its file.", other = "{name} translated by DeepL ({n} texts). Corrections: in its file." }
+done_partly = "{name} translated by DeepL ({n} texts; {kept} left in English). Corrections: in its file."
+failed = "Translation of {name} stopped: {error}. Choose the language again to resume."
+bad_reply = "unexpected reply from DeepL"
+no_key = "no DeepL key: add key = \"…\" under [translation] in config.toml (free key: deepl.com/pro-api)"
+bad_key = "DeepL refused the key in config.toml"
+quota = "the DeepL key's monthly character quota is used up"
+unsupported = "DeepL doesn't translate this language"
+
+[web]
+title = "Web apps"
+subtitle = "Sites in full screen, with their own home screen tile"
+add_button = "Add a web app…"
+add_button_detail = "From a site's link"
+added_here = "added here"
+hidden_detail = "hidden from the home screen"
+hidden = "Hidden"
+hide = "A: hide from the home screen"
+confirm_hide = "A: confirm hiding"
+show_again = "A: show again"
+remove = "A: remove from the home screen"
+confirm_remove = "A: confirm removal"
+icon_busy = "Icon…"
+shown = "“{name}” is back on the home screen."
+hidden_toast = "“{name}” hidden from the home screen."
+removed = "“{name}” removed from the home screen."
+added = "“{name}” added to the home screen."
+icon_not_found = "{name}: icon not found ({error})"
+no_icon = "no readable icon on this site"
+
+[web_add]
+title = "Add a web app"
+subtitle = "From a link; the name is guessed, or type it before the link"
+label = "Site link"
+prompt = "A / Enter: type the link"
+editing = "Enter: add the tile · Esc: cancel"
+hint = "e.g. https://www.arte.tv   ·   netflix.com   ·   My radio https://radio.example.org"
+preview = "Tile “{name}” · {host}"
+empty = "Paste the site's link (e.g. https://www.arte.tv)."
+not_a_link = "“{link}” is not a link (e.g. https://www.arte.tv)."
+scheme = "The link must start with http:// or https://."
+invalid = "“{link}” is not a valid link."
+duplicate = "This site already has a tile: “{name}”."
+no_name = "Can't guess a name: type it before the link."
+
+[ext]
+title = "Browser extensions"
+crumb = "Extensions"
+subtitle = "Updates and new extensions for the browser"
+check_button = "Check for updates"
+check_button_detail = "Asks the Chrome Web Store and GitHub"
+add_button = "Add an extension…"
+add_button_detail = "By name, Chrome Web Store link or GitHub repository"
+checking = "Checking…"
+installing = "Installing…"
+installed = "Installed"
+not_installed = "Not installed"
+up_to_date = "Up to date"
+version = "Version {version}"
+available = "Version {version} available · A: update"
+a_install = "A: install"
+a_check = "A: check"
+by = "by {name}"
+used_by = "used by {names}"
+used_by_none = "used by no tile"
+no_source_status = "No update source"
+unknown_source = "unknown source"
+nothing_to_check = "No extensions to check."
+already_installed = "{name} is already installed."
+no_source = "{name}: no known update source."
+installing_from = "Installing from {origin}…"
+installed_toast = "{name} installed (version {version}). Active the next time the browser starts."
+updated = "{name} updated (version {version}). Active the next time the browser starts."
+install_failed = "{name}: installation failed ({error})"
+
+[ext.err]
+store_reply = "unreadable reply from the Chrome Web Store"
+not_on_store = "extension not found on the Chrome Web Store ({status})"
+no_version = "version missing"
+no_download = "download link missing"
+github_reply = "unreadable reply from GitHub ({error})"
+no_asset = "no extension file in release {version} on GitHub"
+bad_id = "invalid extension id “{id}”"
+incomplete = "incomplete download ({got} of {size} bytes)"
+no_program = "{program} not found ({error})"
+bad_archive = "invalid archive: {error}"
+no_manifest = "the archive holds no extension (manifest.json)"
+network = "network: {error}"
+
+[ext_add]
+title = "Add an extension"
+subtitle = "By name (Chrome Web Store search), link or GitHub repository"
+label = "Name, link or repository"
+prompt = "A / Enter: type a name or a link"
+editing = "Enter: search or install · Esc: cancel"
+hint = "e.g. SponsorBlock   ·   chromewebstore.google.com link   ·   GitHub owner/repo"
+searching = "Searching the Chrome Web Store for “{query}”…"
+no_results = "No results for “{query}”"
+results = { one = "1 result for “{query}” · A: install", other = "{n} results for “{query}” · A: install" }
+search_failed = "Search failed: {error}"
+store_changed = "the Chrome Web Store search page has changed; use a link"
+empty = "Type an extension name, a link or an id."
+bad_link = "Link not recognised: use a Chrome Web Store link, or a GitHub “owner/repo”."

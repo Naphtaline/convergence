@@ -1,6 +1,7 @@
 //! State shared between the UI thread, the gamepad thread and the IPC thread.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use convergence_core::input::{Mode, UiAction};
 use convergence_core::ipc::Command;
@@ -14,7 +15,9 @@ pub struct Shared {
 
 impl Shared {
     pub fn new() -> Self {
-        Shared { mode: Mutex::new(Mode::Launcher), supervisor: Mutex::new(Supervisor::new()) }
+        // Close windows cleanly first (keeps web app logins), signals after 5 s.
+        let supervisor = Supervisor::new().with_close_hook(Box::new(crate::wmclose::request_close), Duration::from_secs(5));
+        Shared { mode: Mutex::new(Mode::Launcher), supervisor: Mutex::new(supervisor) }
     }
 
     pub fn set_mode(&self, mode: Mode) {
@@ -39,4 +42,8 @@ pub enum UiEvent {
     PadConnected(String),
     PadDisconnected,
     BridgeUnavailable(String),
+    /// Result of an extension check / install started from the settings screen.
+    Extension(crate::ui::settings::ExtEvent),
+    /// A machine translation of a language file ended.
+    Translated { code: String, result: Result<crate::translate::Summary, String> },
 }

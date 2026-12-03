@@ -14,6 +14,8 @@ pub const LINE: Color32 = Color32::from_rgb(0x34, 0x46, 0x5b);
 pub const FOCUS: Color32 = Color32::from_rgb(0x7a, 0xeb, 0xd7);
 pub const FOCUS_FILL: Color32 = Color32::from_rgb(0x1f, 0x48, 0x5f);
 pub const ERROR: Color32 = Color32::from_rgb(0xff, 0xa6, 0xb2);
+/// "Update available" dot (tile, menu, extension row).
+pub const UPDATE: Color32 = Color32::from_rgb(0xff, 0xb8, 0x4d);
 
 pub struct ButtonColors {
     pub fill: Color32,
@@ -47,7 +49,52 @@ pub fn tile_palette(a: Accent) -> TilePalette {
         Accent::Indigo => TilePalette { fill: c(0x24, 0x28, 0x42), stroke: c(0x4d, 0x54, 0x74), icon: c(0xb9, 0xc8, 0xff) },
         Accent::Amber => TilePalette { fill: c(0x33, 0x29, 0x1a), stroke: c(0x6a, 0x54, 0x34), icon: c(0xff, 0xd0, 0x8a) },
         Accent::Violet => TilePalette { fill: c(0x2e, 0x23, 0x40), stroke: c(0x5b, 0x48, 0x78), icon: c(0xd7, 0xb4, 0xff) },
+        // Same recipe as the named ones: a dark, muted fill of the hue, a
+        // mid stroke, a light pastel for the pictogram.
+        Accent::Rgb(r, g, b) => {
+            let (h, s, _) = to_hsl(r, g, b);
+            TilePalette {
+                fill: from_hsl(h, s.min(0.38), 0.16),
+                stroke: from_hsl(h, s.min(0.28), 0.33),
+                icon: from_hsl(h, s.min(0.9), 0.80),
+            }
+        }
     }
+}
+
+fn to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } * 60.0;
+    (h, s.min(1.0), l)
+}
+
+fn from_hsl(h: f32, s: f32, l: f32) -> Color32 {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let u = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(u(r), u(g), u(b))
 }
 
 pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {

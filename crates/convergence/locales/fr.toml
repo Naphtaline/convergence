@@ -1,0 +1,257 @@
+# Convergence — français. Voir en.toml pour le mode d'emploi.
+
+[meta]
+name = "Français"
+plural = "0-1"
+
+[date]
+format = "{weekday} {day} {month}"
+
+[date.weekday]
+sunday = "dimanche"
+monday = "lundi"
+tuesday = "mardi"
+wednesday = "mercredi"
+thursday = "jeudi"
+friday = "vendredi"
+saturday = "samedi"
+
+[date.month]
+january = "janvier"
+february = "février"
+march = "mars"
+april = "avril"
+may = "mai"
+june = "juin"
+july = "juillet"
+august = "août"
+september = "septembre"
+october = "octobre"
+november = "novembre"
+december = "décembre"
+
+[home]
+title = "Accueil"
+subtitle = "Choisis une appli avec la manette."
+empty = "Aucune appli configurée."
+empty_hint = "Ajoute des blocs [[app]] dans {file}"
+running = "En cours"
+updates = { one = "Mise à jour", other = "{n} mises à jour" }
+
+[tile]
+browser = "Navigateur"
+browser_subtitle = "Navigateur web"
+settings_subtitle = "Affichage, langue, applis"
+native_subtitle = "Application"
+
+[footer]
+open = "Ouvrir"
+back = "Retour"
+back_home = "Retour à l'accueil"
+choose = "Choisir"
+close_app = "Fermer l'appli"
+controller = "Manette"
+keyboard = "Clavier · pavé tactile"
+
+[key]
+enter = "Entrée"
+escape = "Échap"
+
+[overlay]
+starting = "Lancement de {name}…"
+open = "{name} est ouvert"
+pad_bridge = "La manette pilote l'appli : stick droit = souris, RT = clic."
+pad_unavailable = "Pilotage manette indisponible : utilise clavier et pavé tactile."
+pad_passthrough = "L'appli gère elle-même la manette."
+home_title = "Revenir à l'accueil :"
+home_how = "bouton Guide · ou maintenir Back puis Start · ou `convergence home`"
+close = "Fermer l'appli et revenir"
+
+[pad]
+connected = "Manette connectée : {name}"
+disconnected = "Manette déconnectée"
+bridge_unavailable = "La manette ne peut pas piloter cette appli ({error}). Voir README : règle udev uinput."
+
+[launch]
+failed = "Impossible de lancer {name} : {error}"
+not_found = "Impossible de lancer {name} : « {program} » est introuvable"
+exited = "{name} s'est arrêté (code {code})"
+no_browser = "aucun navigateur Chromium trouvé (installe chromium ou renseigne `browser` dans la config)"
+no_browser_warning = "Aucun navigateur Chromium trouvé : les applis web ne pourront pas s'ouvrir."
+empty_command = "commande vide"
+not_a_program = "cette tuile n'ouvre pas de programme"
+
+[ipc]
+unknown_app = "Appli inconnue : {id}"
+
+[file]
+not_saved = "Non enregistré ({file}) : {error}"
+error_in = "Erreur dans {file} : {error}"
+unreadable = "{file} illisible : {error}"
+
+[config]
+unreadable = "Config illisible ({error}) — configuration par défaut"
+error = "Erreur dans config.toml : {error} — configuration par défaut"
+bad_tile = "Tuile « {name} » : {problem}"
+
+[config.problem]
+name_required = "`name` est obligatoire"
+empty_command = "une appli native demande une liste `command` non vide"
+webapp_url = "une appli web demande une `url` commençant par http://, https:// ou file:// (trouvé « {value} »)"
+invalid_url = "`url` invalide « {value} »"
+unknown_kind = "type inconnu « {value} » (native, webapp, browser ou settings)"
+unknown_icon = "icône inconnue « {value} »"
+unknown_color = "couleur inconnue « {value} »"
+unknown_controller = "mode de manette inconnu « {value} »"
+unknown_back = "touche retour inconnue « {value} »"
+extensions = "`extensions` ne s'applique qu'aux applis web et au navigateur"
+
+[common]
+add = "Ajouter"
+active = "Actif"
+error = "Erreur : {error}"
+name_error = "{name} : {error}"
+
+[settings]
+title = "Paramètres"
+subtitle = "Réglages de Convergence"
+
+[menu]
+display_detail = "Tuiles de l'accueil : {layout}"
+web_none = "Ajouter un site comme tuile de l'accueil"
+web_tiles = { one = "1 tuile : {names}", other = "{n} tuiles : {names}" }
+web_hidden = { one = "1 masquée", other = "{n} masquées" }
+ext_none = "Aucune extension installée"
+ext_installed = { one = "1 installée : {names}", other = "{n} installées : {names}" }
+ext_updates = { one = "1 mise à jour disponible · {detail}", other = "{n} mises à jour disponibles · {detail}" }
+
+[display]
+title = "Affichage"
+subtitle = "Présentation de l'écran d'accueil"
+row = "Ligne horizontale"
+row_detail = "Une rangée qui défile horizontalement"
+grid = "Grille ({n} colonnes)"
+grid_detail = "Une grille qui défile verticalement"
+
+[language]
+title = "Langue"
+subtitle = "Langue de l'interface"
+built_in = "Intégrée · {code}"
+from_file = "{file} · traduite à {percent} %"
+use = "A : utiliser"
+add_button = "Ajouter une langue…"
+add_button_detail = "Crée un fichier à traduire, à partir de l'anglais"
+add_title = "Ajouter une langue"
+add_subtitle = "Devient un fichier à traduire ; ses textes restent en anglais d'ici là"
+a_add = "A : ajouter"
+added = "{name} ajoutée : traduis {file}, puis choisis-la ici."
+add_failed = "Impossible d'ajouter {name} : {error}"
+add_auto = "{code} · traduite automatiquement par DeepL"
+add_manual = "{code} · à traduire à la main (DeepL ne la propose pas)"
+
+[translate]
+started = "Traduction de {name} par DeepL : environ une minute, tu peux continuer en attendant."
+running = "{file} · traduction par DeepL… {percent} %"
+done = { one = "{name} traduite par DeepL (1 texte). Corrections : dans son fichier.", other = "{name} traduite par DeepL ({n} textes). Corrections : dans son fichier." }
+done_partly = "{name} traduite par DeepL ({n} textes ; {kept} restés en anglais). Corrections : dans son fichier."
+failed = "Traduction de {name} interrompue : {error}. Choisis à nouveau la langue pour reprendre."
+bad_reply = "réponse inattendue de DeepL"
+no_key = "pas de clé DeepL : ajoute key = \"…\" sous [translation] dans config.toml (clé gratuite : deepl.com/pro-api)"
+bad_key = "DeepL a refusé la clé de config.toml"
+quota = "le quota mensuel de caractères de la clé DeepL est épuisé"
+unsupported = "DeepL ne traduit pas cette langue"
+
+[web]
+title = "Applications web"
+subtitle = "Des sites en plein écran, avec leur tuile sur l'accueil"
+add_button = "Ajouter une application web…"
+add_button_detail = "À partir du lien d'un site"
+added_here = "ajoutée ici"
+hidden_detail = "masquée de l'accueil"
+hidden = "Masquée"
+hide = "A : masquer de l'accueil"
+confirm_hide = "A : confirmer le masquage"
+show_again = "A : réafficher"
+remove = "A : retirer de l'accueil"
+confirm_remove = "A : confirmer la suppression"
+icon_busy = "Icône…"
+shown = "« {name} » de retour sur l'accueil."
+hidden_toast = "« {name} » masquée de l'accueil."
+removed = "« {name} » retirée de l'accueil."
+added = "« {name} » ajoutée à l'accueil."
+icon_not_found = "{name} : icône non trouvée ({error})"
+no_icon = "aucune icône lisible sur ce site"
+
+[web_add]
+title = "Ajouter une application web"
+subtitle = "À partir d'un lien ; le nom est deviné, ou écris-le devant"
+label = "Lien du site"
+prompt = "A / Entrée : saisir le lien"
+editing = "Entrée : ajouter la tuile · Échap : annuler"
+hint = "ex. https://www.arte.tv   ·   netflix.com   ·   Ma radio https://radio.example.org"
+preview = "Tuile « {name} » · {host}"
+empty = "Colle le lien du site (ex. https://www.arte.tv)."
+not_a_link = "« {link} » n'est pas un lien (ex. https://www.arte.tv)."
+scheme = "Le lien doit commencer par http:// ou https://."
+invalid = "« {link} » n'est pas un lien valide."
+duplicate = "Ce site a déjà sa tuile : « {name} »."
+no_name = "Impossible de deviner un nom : écris-le devant le lien."
+
+[ext]
+title = "Extensions de navigateur"
+crumb = "Extensions"
+subtitle = "Mises à jour et ajout d'extensions pour le navigateur"
+check_button = "Vérifier les mises à jour"
+check_button_detail = "Interroge le Chrome Web Store et GitHub"
+add_button = "Ajouter une extension…"
+add_button_detail = "Par nom, lien Chrome Web Store ou dépôt GitHub"
+checking = "Vérification…"
+installing = "Installation…"
+installed = "Installée"
+not_installed = "Non installée"
+up_to_date = "À jour"
+version = "Version {version}"
+available = "Version {version} disponible · A : mettre à jour"
+a_install = "A : installer"
+a_check = "A : vérifier"
+by = "par {name}"
+used_by = "utilisée par {names}"
+used_by_none = "utilisée par aucune tuile"
+no_source_status = "Pas de source de mise à jour"
+unknown_source = "source inconnue"
+nothing_to_check = "Aucune extension à vérifier."
+already_installed = "{name} est déjà installée."
+no_source = "{name} : pas de source de mise à jour connue."
+installing_from = "Installation depuis {origin}…"
+installed_toast = "{name} installée (version {version}). Active au prochain lancement du navigateur."
+updated = "{name} mise à jour (version {version}). Active au prochain lancement du navigateur."
+install_failed = "{name} : installation échouée ({error})"
+
+[ext.err]
+store_reply = "réponse du Chrome Web Store illisible"
+not_on_store = "extension introuvable sur le Chrome Web Store ({status})"
+no_version = "version manquante"
+no_download = "lien de téléchargement manquant"
+github_reply = "réponse GitHub illisible ({error})"
+no_asset = "aucun fichier d'extension dans la version {version} sur GitHub"
+bad_id = "identifiant d'extension invalide « {id} »"
+incomplete = "téléchargement incomplet ({got} octets sur {size})"
+no_program = "{program} introuvable ({error})"
+bad_archive = "archive invalide : {error}"
+no_manifest = "l'archive ne contient pas d'extension (manifest.json)"
+network = "réseau : {error}"
+
+[ext_add]
+title = "Ajouter une extension"
+subtitle = "Par nom (recherche sur le Chrome Web Store), lien ou dépôt GitHub"
+label = "Nom, lien ou dépôt"
+prompt = "A / Entrée : saisir un nom ou un lien"
+editing = "Entrée : rechercher ou installer · Échap : annuler"
+hint = "ex. SponsorBlock   ·   lien chromewebstore.google.com   ·   propriétaire/dépôt GitHub"
+searching = "Recherche de « {query} » sur le Chrome Web Store…"
+no_results = "Aucun résultat pour « {query} »"
+results = { one = "1 résultat pour « {query} » · A : installer", other = "{n} résultats pour « {query} » · A : installer" }
+search_failed = "Recherche impossible : {error}"
+store_changed = "la page de recherche du Chrome Web Store a changé ; utilise un lien"
+empty = "Saisis un nom d'extension, un lien ou un identifiant."
+bad_link = "Lien non reconnu : lien Chrome Web Store, ou « propriétaire/dépôt » GitHub."

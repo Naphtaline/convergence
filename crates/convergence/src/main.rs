@@ -8,10 +8,20 @@
 //! convergence show | quit
 //! ```
 
+// First: the `tr!` macro is used by every module below.
+#[macro_use]
+mod i18n;
 mod config;
+mod extensions;
 mod gamepad;
+mod prefs;
+mod siteicon;
+mod hotkey;
 mod state;
+mod translate;
 mod ui;
+mod webapps;
+mod wmclose;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -101,22 +111,35 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    // The language first: the config's default texts are in it.
+    let prefs_path = paths::preferences_file();
+    let prefs = prefs::Preferences::load(&prefs_path);
+    let language_warnings = i18n::init(Some(&paths::config_dir().join("locales")), &prefs.language);
+
     let config_path = args.config.unwrap_or_else(paths::config_file);
     let loaded = config::load(&config_path);
     let mut warnings = loaded.warnings;
+    warnings.extend(language_warnings);
     for w in &warnings {
         eprintln!("convergence: {w}");
     }
 
-    let cfg = loaded.config;
+    let mut cfg = loaded.config;
+    let cfg_extensions = std::mem::take(&mut cfg.extensions);
     let browser = discover_browser(cfg.browser.as_deref()).map(|executable| BrowserSettings {
         executable,
         profiles_dir: paths::profiles_dir(),
+        extensions_dir: paths::extensions_dir(),
         extra_args: cfg.chromium_args.clone(),
     });
-    let needs_browser = loaded.apps.iter().any(|a| !matches!(a.kind, convergence_core::apps::AppKind::Native { .. }));
+    let webapps_path = paths::webapps_file();
+    let (added, webapps_warning) = webapps::load(&webapps_path);
+    warnings.extend(webapps_warning);
+    let (merged, merge_warnings) = webapps::merge(loaded.apps.clone(), &added);
+    warnings.extend(merge_warnings);
+    let needs_browser = merged.iter().any(|a| a.kind.uses_browser());
     if browser.is_none() && needs_browser {
-        warnings.push("Aucun navigateur Chromium trouvé : les applis web ne pourront pas s'ouvrir.".into());
+        warnings.push(tr!("launch.no_browser_warning"));
     }
     let labels = ui::Labels {
         room: cfg.room,
@@ -138,6 +161,8 @@ fn main() -> ExitCode {
     let options = eframe::NativeOptions { viewport, vsync: true, ..Default::default() };
 
     let apps = loaded.apps;
+    let ext_sources = cfg_extensions;
+    let translation = cfg.translation.clone();
     let shared_for_ui = shared.clone();
     let result = eframe::run_native(
         "Convergence",
@@ -147,6 +172,7 @@ fn main() -> ExitCode {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
 
             gamepad::spawn(shared.clone(), tx.clone(), cc.egui_ctx.clone());
+            hotkey::spawn(shared.clone(), tx.clone(), cc.egui_ctx.clone());
 
             let (ipc_shared, ipc_tx, ipc_ctx) = (shared.clone(), tx.clone(), cc.egui_ctx.clone());
             if let Err(e) = ipc::serve(socket, move |cmd| {
@@ -160,7 +186,11 @@ fn main() -> ExitCode {
                 eprintln!("convergence: control socket unavailable: {e}");
             }
 
-            Ok(Box::new(ui::LauncherApp::new(labels, apps, browser, shared_for_ui, rx, warnings)))
+            let ext = ui::ExtensionSettings { dir: paths::extensions_dir(), sources: ext_sources, translation };
+            let prefs = ui::PrefsFile { path: prefs_path, prefs };
+            let config = ui::ConfigFile { path: config_path, apps };
+            let webapps = ui::WebAppsFile { path: webapps_path, saved: added };
+            Ok(Box::new(ui::LauncherApp::new(labels, config, webapps, browser, ext, prefs, shared_for_ui, tx, rx, warnings)))
         }),
     );
     match result {

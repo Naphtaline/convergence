@@ -63,10 +63,16 @@ impl Running {
     }
 }
 
+/// Asks the app in process group `pgid` to close itself (e.g. its windows'
+/// close button). Returns `false` if there was nothing to ask.
+pub type CloseHook = Box<dyn Fn(i32) -> bool + Send>;
+
 pub struct Supervisor {
     running: Option<Running>,
     pending: Option<ExitReport>,
     grace: Duration,
+    close_hook: Option<CloseHook>,
+    close_grace: Duration,
 }
 
 impl Default for Supervisor {
@@ -77,7 +83,21 @@ impl Default for Supervisor {
 
 impl Supervisor {
     pub fn new() -> Self {
-        Supervisor { running: None, pending: None, grace: Duration::from_millis(2500) }
+        Supervisor {
+            running: None,
+            pending: None,
+            grace: Duration::from_millis(2500),
+            close_hook: None,
+            close_grace: Duration::from_secs(5),
+        }
+    }
+
+    /// Try a clean close before signals. Browsers in particular must shut
+    /// down normally: killed, they lose recent cookies (logins!) and state.
+    pub fn with_close_hook(mut self, hook: CloseHook, grace: Duration) -> Self {
+        self.close_hook = Some(hook);
+        self.close_grace = grace;
+        self
     }
 
     /// Time given to an app to quit after SIGTERM before SIGKILL.
@@ -137,10 +157,22 @@ impl Supervisor {
         self.pending.take()
     }
 
-    /// Stop the foreground app (SIGTERM to its group, SIGKILL after the grace
-    /// period). Blocks at most `grace` + a little.
+    /// Stop the foreground app: clean close request (if a close hook is set
+    /// and the app has something to close), then SIGTERM to its group, then
+    /// SIGKILL after the grace period. Blocks at most `close_grace` + `grace`
+    /// + a little.
     pub fn stop(&mut self) {
         let Some(mut r) = self.running.take() else { return };
+        if self.close_hook.as_ref().is_some_and(|hook| hook(r.pgid)) {
+            let deadline = Instant::now() + self.close_grace;
+            while r.refresh() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(30));
+            }
+            if !r.refresh() {
+                self.pending = Some(r.report(true));
+                return;
+            }
+        }
         sys::signal_group(r.pgid, sys::SIGTERM);
         let deadline = Instant::now() + self.grace;
         while r.refresh() {
@@ -227,6 +259,38 @@ mod tests {
         let mut s = Supervisor::new().with_grace(Duration::from_millis(300));
         s.launch(0, "stubborn", &sh("trap '' TERM; while true; do sleep 0.05; done")).unwrap();
         thread::sleep(Duration::from_millis(200));
+        let t = Instant::now();
+        s.stop();
+        assert!(t.elapsed() < Duration::from_secs(2));
+        assert!(s.poll().unwrap().requested);
+    }
+
+    #[test]
+    fn close_hook_is_tried_before_signals() {
+        use std::sync::atomic::{AtomicI32, Ordering};
+        use std::sync::Arc;
+        let asked = Arc::new(AtomicI32::new(0));
+        let a = asked.clone();
+        // The "clean close" exits with a code a signal could not produce.
+        let hook: CloseHook = Box::new(move |pgid| {
+            a.store(pgid, Ordering::SeqCst);
+            std::fs::write(format!("/tmp/convergence-test-close-{pgid}"), "").is_ok()
+        });
+        let mut s = Supervisor::new().with_close_hook(hook, Duration::from_secs(3));
+        s.launch(0, "polite", &sh("f=/tmp/convergence-test-close-$$; trap '' TERM; \
+            while [ ! -e $f ]; do sleep 0.02; done; rm -f $f; exit 42")).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        s.stop();
+        assert!(asked.load(Ordering::SeqCst) > 1);
+        let r = s.poll().unwrap();
+        assert_eq!((r.requested, r.code), (true, Some(42)), "exited by itself, not killed");
+    }
+
+    #[test]
+    fn close_hook_falls_back_to_signals() {
+        let hook: CloseHook = Box::new(|_| true); // "asked", but the app ignores it
+        let mut s = Supervisor::new().with_close_hook(hook, Duration::from_millis(200));
+        s.launch(0, "deaf", &sh("sleep 30")).unwrap();
         let t = Instant::now();
         s.stop();
         assert!(t.elapsed() < Duration::from_secs(2));

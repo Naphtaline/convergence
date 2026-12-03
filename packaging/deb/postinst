@@ -1,0 +1,14 @@
+#!/bin/sh
+# Load uinput now (it loads at boot via /usr/lib/modules-load.d) and apply the
+# udev rule, so the controller can drive apps without a reboot.
+set -e
+
+if [ "$1" = configure ]; then
+    modprobe uinput 2>/dev/null || true
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload-rules 2>/dev/null || true
+        udevadm trigger --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+    fi
+fi
+
+exit 0

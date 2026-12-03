@@ -1,0 +1,10 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: convergence
+
+Files: *
+License: MIT or Apache-2.0
+ Convergence is dual-licensed under the MIT license and the Apache License,
+ version 2.0, at your option.
+ .
+ On Debian systems, the full text of the Apache License 2.0 can be found in
+ /usr/share/common-licenses/Apache-2.0.

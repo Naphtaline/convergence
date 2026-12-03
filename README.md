@@ -67,6 +67,34 @@ Threads: **UI** (egui, repaints only when needed: ~1 fps when idle, for the
 clock), **gamepad** (gilrs at 60–120 Hz; also handles "home" while an app is
 in front), **ipc** (socket).
 
+## Install
+
+Debian, Ubuntu, Mint, Raspberry Pi OS: install the `.deb`.
+
+```sh
+sudo apt install ./convergence_0.1.0-1_amd64.deb
+sudo apt remove convergence            # your settings in ~/.config/convergence stay
+```
+
+It installs `/usr/bin/convergence`, the **Convergence TV** login session and
+the uinput rule (the controller drives apps without a reboot). Apt pulls the
+libraries it needs and recommends Chromium.
+
+### Building the .deb
+
+Needs Rust ≥ 1.80, the build packages below and `dpkg-dev`. No root needed.
+
+```sh
+packaging/build-deb.sh                 # → target/debian/convergence_<version>-1_<arch>.deb
+packaging/build-deb.sh --small         # smaller binary for low-power boxes
+```
+
+The package's Maintainer is `$DEBFULLNAME <$DEBEMAIL>`, or your git name and
+email. Build on the oldest release you target (the package requires at least
+the glibc it was built with) and on each architecture (amd64, arm64…).
+
+Other distributions: build and install by hand as described below.
+
 ## Build
 
 Rust ≥ 1.80. System packages:

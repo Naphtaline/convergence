@@ -4,7 +4,7 @@
 use std::f32::consts::TAU;
 
 use convergence_core::apps::Icon;
-use eframe::egui::{Color32, Painter, Pos2, Rounding, Shape, Stroke};
+use eframe::egui::{epaint::Mesh, Color32, Painter, Pos2, Rounding, Shape, Stroke};
 
 use super::theme::Grid;
 
@@ -93,13 +93,13 @@ pub fn draw(p: &Painter, g: &Grid, icon: Icon, color: Color32) {
             closed(&pts);
             p.circle_stroke(g.p(cx, cy), g.s(7.0), st);
         }
-        Icon::YouTube | Icon::Spotify | Icon::Kodi | Icon::Crunchyroll => logo(p, g, icon),
+        Icon::YouTube | Icon::Spotify | Icon::Kodi | Icon::Crunchyroll | Icon::Steam => logo(p, g, icon),
     }
 }
 
 /// Drawn brand logos (preferred over a downloaded site icon).
 pub fn is_logo(icon: Icon) -> bool {
-    matches!(icon, Icon::YouTube | Icon::Spotify | Icon::Kodi | Icon::Crunchyroll)
+    matches!(icon, Icon::YouTube | Icon::Spotify | Icon::Kodi | Icon::Crunchyroll | Icon::Steam)
 }
 
 /// Simplified service logos, filled, in each brand's own colours (the tile
@@ -148,6 +148,44 @@ fn logo(p: &Painter, g: &Grid, icon: Icon) {
             p.circle_filled(g.p(55.0, 54.0), g.s(13.5), Color32::WHITE);
             p.circle_filled(g.p(59.5, 50.0), g.s(7.0), orange);
         }
+        Icon::Steam => {
+            // Disc shading from navy (bottom left) to blue (top right), with
+            // the white mechanism: a big ring and its hub at the top right,
+            // linked by an arm to a small ring, itself tied to the left edge.
+            let (cx, cy, r) = (52.0, 56.0, 22.0);
+            let (navy, blue) = (rgb(0x10, 0x1c, 0x34), rgb(0x16, 0x8e, 0xd4));
+            let shade = |x: f32, y: f32| {
+                let t = (((x - cx) - (y - cy)) / (2.0 * r) * 1.2 + 0.5).clamp(0.0, 1.0);
+                lerp(navy, blue, t)
+            };
+            let mut mesh = Mesh::default();
+            mesh.colored_vertex(g.p(cx, cy), shade(cx, cy));
+            const N: u32 = 64;
+            for i in 0..N {
+                let a = i as f32 / N as f32 * TAU;
+                let (x, y) = (cx + r * a.cos(), cy + r * a.sin());
+                mesh.colored_vertex(g.p(x, y), shade(x, y));
+                mesh.add_triangle(0, 1 + i, 1 + (i + 1) % N);
+            }
+            p.add(Shape::mesh(mesh));
+            let white = Color32::WHITE;
+            let (bx, by, sx, sy) = (cx + 7.0, cy - 6.0, cx - 9.0, cy + 8.5);
+            let arm = |from: (f32, f32), to: (f32, f32), w: f32| {
+                p.add(Shape::line_segment([g.p(from.0, from.1), g.p(to.0, to.1)], Stroke::new(g.s(w), white)));
+            };
+            arm((cx - 19.0, cy + 3.5), (sx, sy), 5.5);
+            arm((sx, sy), (bx - 4.0, by + 4.0), 6.0);
+            p.circle_filled(g.p(bx, by), g.s(9.0), white);
+            p.circle_filled(g.p(bx, by), g.s(6.2), shade(bx, by));
+            p.circle_filled(g.p(bx, by), g.s(4.0), white);
+            p.circle_filled(g.p(sx, sy), g.s(5.5), white);
+            p.circle_filled(g.p(sx, sy), g.s(2.8), shade(sx, sy));
+        }
         _ => {}
     }
+}
+
+fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }

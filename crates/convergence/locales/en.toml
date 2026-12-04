@@ -133,6 +133,8 @@ web_hidden = { one = "1 hidden", other = "{n} hidden" }
 ext_none = "No extensions installed"
 ext_installed = { one = "1 installed: {names}", other = "{n} installed: {names}" }
 ext_updates = { one = "1 update available · {detail}", other = "{n} updates available · {detail}" }
+system_none = "Steam and the programs installed on this computer"
+system_not_installed = "{names}: not installed"
 
 [display]
 title = "Display"
@@ -169,6 +171,44 @@ no_key = "no DeepL key: add key = \"…\" under [translation] in config.toml (fr
 bad_key = "DeepL refused the key in config.toml"
 quota = "the DeepL key's monthly character quota is used up"
 unsupported = "DeepL doesn't translate this language"
+
+[system]
+title = "System apps"
+subtitle = "Programs installed on this computer, as home screen tiles"
+add_button = "Add a system app…"
+add_button_detail = "Any program installed on this computer"
+steam_subtitle = "Games"
+installed_program = "Installed · {path}"
+installed_flatpak = "Installed · Flatpak"
+in_config = "Tile in config.toml"
+not_installed_flatpak = "Not installed · installs from Flathub, no password needed"
+not_installed_apt = "Not installed · installs the {package} package (asks for the password)"
+not_installed_none = "Not installed · Flatpak or apt is needed to install it"
+disabled = "Disabled"
+a_install = "A: install"
+confirm_install = "A: confirm (large download)"
+installing = "Installing…"
+installing_detail = "Downloading and installing, this can take several minutes"
+installing_toast = "Installing {name}: this can take several minutes, carry on meanwhile."
+installed = "{name} installed: its tile is on the home screen."
+install_failed = "Can't install {name}: {error}"
+no_installer = "Can't install {name} here: install Flatpak, or {name} from your distribution."
+not_found_after = "installed, but not found afterwards"
+cancelled = "password dialog cancelled"
+no_password_dialog = "no password dialog available (install it from a desktop session)"
+added_detail = "{command} · added here"
+already_toast = "“{name}” is already on the home screen."
+
+[system_add]
+title = "Add a system app"
+subtitle = "Type to filter the installed programs, or type a command"
+prompt = "A / Enter: type a name"
+editing = "Enter: add the first one · Esc: cancel"
+hint = "e.g. Firefox   ·   Kodi   ·   retroarch -f"
+count = { one = "1 program", other = "{n} programs" }
+no_match = "No installed program matches “{query}”"
+command = "Command · {command}"
+already = "On the home screen"
 
 [web]
 title = "Web apps"

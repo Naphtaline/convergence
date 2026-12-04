@@ -2,7 +2,8 @@
 //! `~/.config/convergence/webapps.toml` (written by the shell, like
 //! `preferences.toml`; the hand-edited `config.toml` is never rewritten).
 //! They become ordinary `webapp` tiles, placed before the Paramètres tile.
-//! The file also lists the `config.toml` tiles hidden from the home screen.
+//! The file also lists the `config.toml` tiles hidden from the home screen,
+//! and the programs added from Paramètres › Applications système.
 
 use std::fs;
 use std::io;
@@ -34,6 +35,9 @@ pub struct Saved {
     pub hidden: Vec<String>,
     #[serde(default, rename = "webapp")]
     pub apps: Vec<UserWebApp>,
+    /// Programs added from Settings › System apps.
+    #[serde(default, rename = "system", skip_serializing_if = "Vec::is_empty")]
+    pub system: Vec<crate::systemapps::UserSystemApp>,
 }
 
 /// Missing file: nothing. Unreadable / broken file: nothing, plus a warning.
@@ -59,7 +63,7 @@ pub fn save(path: &Path, saved: &Saved) -> io::Result<()> {
     let tmp = path.with_extension("toml.tmp");
     fs::write(
         &tmp,
-        format!("# Web apps added from Convergence (Settings › Web apps).\n# Safe to edit or delete.\n\n{body}"),
+        format!("# Apps added from Convergence (Settings › Web apps, System apps).\n# Safe to edit or delete.\n\n{body}"),
     )?;
     fs::rename(tmp, path)
 }
@@ -159,20 +163,19 @@ impl UserWebApp {
     }
 }
 
-/// Configured tiles (minus the hidden web apps) plus the added ones, which go
-/// before the Paramètres tile (or at the end if there is none).
-pub fn merge(mut apps: Vec<AppEntry>, saved: &Saved) -> (Vec<AppEntry>, Vec<String>) {
+/// The home tiles, in order: config.toml's (minus the hidden web apps), the
+/// installed built-in system apps (`system`, minus the hidden ones), the
+/// added programs, then the added web apps — all before the Paramètres tile
+/// (or at the end if there is none).
+pub fn merge(mut apps: Vec<AppEntry>, saved: &Saved, system: Vec<AppEntry>) -> (Vec<AppEntry>, Vec<String>) {
     let mut warnings = Vec::new();
     // Only web apps can be hidden: never the Paramètres tile, say.
     apps.retain(|a| !(matches!(a.kind, AppKind::WebApp { .. }) && saved.hidden.contains(&a.id)));
-    let added = &saved.apps;
     let at = apps.iter().position(|a| a.kind == AppKind::Settings).unwrap_or(apps.len());
     let base = apps.len();
-    let new: Vec<AppEntry> = added
-        .iter()
-        .enumerate()
-        .filter_map(|(i, w)| w.entry(base + i).map_err(|e| warnings.push(e)).ok())
-        .collect();
+    let mut new: Vec<AppEntry> = system.into_iter().filter(|a| !saved.hidden.contains(&a.id)).collect();
+    new.extend(saved.system.iter().filter_map(|s| s.entry(base).map_err(|e| warnings.push(e)).ok()));
+    new.extend(saved.apps.iter().enumerate().filter_map(|(i, w)| w.entry(base + i).map_err(|e| warnings.push(e)).ok()));
     apps.splice(at..at, new);
     dedupe_ids(&mut apps);
     (apps, warnings)
@@ -215,8 +218,8 @@ mod tests {
         let w = parse_input("https://www.arte.tv", &[], &[]).unwrap();
         let s = parse_input("Musique https://open.spotify.com", &[], &[]).unwrap();
         let config = vec![app("Films", "browser"), app("Vieux", "webapp"), app("Paramètres", "settings")];
-        let saved = Saved { hidden: vec!["vieux".into(), "parametres".into()], apps: vec![w, s] };
-        let (apps, warnings) = merge(config, &saved);
+        let saved = Saved { hidden: vec!["vieux".into(), "parametres".into()], apps: vec![w, s], system: vec![] };
+        let (apps, warnings) = merge(config, &saved, vec![]);
         assert!(warnings.is_empty());
         let names: Vec<_> = apps.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["Films", "Arte", "Musique", "Paramètres"], "web app hidden, settings never");
@@ -237,6 +240,27 @@ mod tests {
     }
 
     #[test]
+    fn system_apps_before_web_apps() {
+        let steam = crate::systemapps::tile(&crate::systemapps::CATALOGUE[0], &crate::systemapps::Found::Flatpak, 0).unwrap();
+        let gimp = crate::systemapps::UserSystemApp {
+            id: "sys-gimp".into(),
+            name: "GIMP".into(),
+            command: vec!["gimp".into()],
+            subtitle: None,
+            icon: None,
+            color: None,
+        };
+        let config = vec![app("Films", "browser"), app("Paramètres", "settings")];
+        let mut saved = Saved { hidden: vec![], apps: vec![parse_input("https://www.arte.tv", &[], &[]).unwrap()], system: vec![gimp] };
+        let names = |saved: &Saved| {
+            merge(config.clone(), saved, vec![steam.clone()]).0.iter().map(|a| a.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&saved), ["Films", "Steam", "GIMP", "Arte", "Paramètres"]);
+        saved.hidden.push("steam".into());
+        assert_eq!(names(&saved), ["Films", "GIMP", "Arte", "Paramètres"], "built-in app hidden");
+    }
+
+    #[test]
     fn file_round_trip() {
         let dir = std::env::temp_dir().join(format!("convergence-webapps-{}", std::process::id()));
         let path = dir.join("webapps.toml");
@@ -244,6 +268,14 @@ mod tests {
         let saved = Saved {
             hidden: vec!["spotify".into()],
             apps: vec![parse_input("Arte https://www.arte.tv", &[], &[]).unwrap()],
+            system: vec![crate::systemapps::UserSystemApp {
+                id: "sys-gimp".into(),
+                name: "GIMP".into(),
+                command: vec!["gimp".into()],
+                subtitle: None,
+                icon: None,
+                color: None,
+            }],
         };
         save(&path, &saved).unwrap();
         assert_eq!(load(&path).0, saved);

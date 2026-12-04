@@ -20,6 +20,7 @@ pub enum Icon {
     Spotify,
     Kodi,
     Crunchyroll,
+    Steam,
 }
 
 impl Icon {
@@ -31,6 +32,7 @@ impl Icon {
             ("spotify", Icon::Spotify),
             ("kodi", Icon::Kodi),
             ("crunchyroll", Icon::Crunchyroll),
+            ("steam", Icon::Steam),
         ]
         .into_iter()
         .find(|(k, _)| t.contains(k))
@@ -52,6 +54,7 @@ impl Icon {
             "spotify" => Icon::Spotify,
             "kodi" => Icon::Kodi,
             "crunchyroll" => Icon::Crunchyroll,
+            "steam" => Icon::Steam,
             _ => return None,
         })
     }

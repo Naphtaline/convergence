@@ -123,6 +123,8 @@ web_hidden = { one = "1 oculta", other = "{n} ocultas" }
 ext_none = "Ninguna extensión instalada"
 ext_installed = { one = "1 instalada: {names}", other = "{n} instaladas: {names}" }
 ext_updates = { one = "1 actualización disponible · {detail}", other = "{n} actualizaciones disponibles · {detail}" }
+system_none = "Steam y los programas instalados en este ordenador"
+system_not_installed = "{names}: no instalado"
 
 [display]
 title = "Pantalla"
@@ -159,6 +161,44 @@ no_key = "no hay clave de DeepL: añade key = \"…\" en [translation] de config
 bad_key = "DeepL ha rechazado la clave de config.toml"
 quota = "se ha agotado la cuota mensual de caracteres de la clave de DeepL"
 unsupported = "DeepL no traduce este idioma"
+
+[system]
+title = "Apps del sistema"
+subtitle = "Los programas instalados en este ordenador, como teselas del inicio"
+add_button = "Añadir una app del sistema…"
+add_button_detail = "Cualquier programa instalado en este ordenador"
+steam_subtitle = "Juegos"
+installed_program = "Instalado · {path}"
+installed_flatpak = "Instalado · Flatpak"
+in_config = "Tesela en config.toml"
+not_installed_flatpak = "No instalado · se instala desde Flathub, sin contraseña"
+not_installed_apt = "No instalado · instala el paquete {package} (pide la contraseña)"
+not_installed_none = "No instalado · se necesita Flatpak o apt para instalarlo"
+disabled = "Desactivado"
+a_install = "A: instalar"
+confirm_install = "A: confirmar (descarga grande)"
+installing = "Instalando…"
+installing_detail = "Descargando e instalando, puede tardar varios minutos"
+installing_toast = "Instalando {name}: puede tardar varios minutos, puedes seguir mientras tanto."
+installed = "{name} instalado: su tesela está en el inicio."
+install_failed = "No se puede instalar {name}: {error}"
+no_installer = "No se puede instalar {name} aquí: instala Flatpak, o {name} desde tu distribución."
+not_found_after = "instalado, pero no se encuentra después"
+cancelled = "ventana de contraseña cancelada"
+no_password_dialog = "no hay ventana de contraseña disponible (instálalo desde una sesión de escritorio)"
+added_detail = "{command} · añadida aquí"
+already_toast = "«{name}» ya está en el inicio."
+
+[system_add]
+title = "Añadir una app del sistema"
+subtitle = "Escribe para filtrar los programas instalados, o escribe un comando"
+prompt = "A / Intro: escribir un nombre"
+editing = "Intro: añadir el primero · Esc: cancelar"
+hint = "p. ej. Firefox   ·   Kodi   ·   retroarch -f"
+count = { one = "1 programa", other = "{n} programas" }
+no_match = "Ningún programa instalado coincide con «{query}»"
+command = "Comando · {command}"
+already = "En el inicio"
 
 [web]
 title = "Apps web"

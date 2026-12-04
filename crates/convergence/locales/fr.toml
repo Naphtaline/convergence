@@ -124,6 +124,8 @@ web_hidden = { one = "1 masquée", other = "{n} masquées" }
 ext_none = "Aucune extension installée"
 ext_installed = { one = "1 installée : {names}", other = "{n} installées : {names}" }
 ext_updates = { one = "1 mise à jour disponible · {detail}", other = "{n} mises à jour disponibles · {detail}" }
+system_none = "Steam et les programmes installés sur cet ordinateur"
+system_not_installed = "{names} : non installé"
 
 [display]
 title = "Affichage"
@@ -160,6 +162,44 @@ no_key = "pas de clé DeepL : ajoute key = \"…\" sous [translation] dans confi
 bad_key = "DeepL a refusé la clé de config.toml"
 quota = "le quota mensuel de caractères de la clé DeepL est épuisé"
 unsupported = "DeepL ne traduit pas cette langue"
+
+[system]
+title = "Applications système"
+subtitle = "Les programmes installés sur cet ordinateur, en tuiles de l'accueil"
+add_button = "Ajouter une application système…"
+add_button_detail = "N'importe quel programme installé sur cet ordinateur"
+steam_subtitle = "Jeux"
+installed_program = "Installé · {path}"
+installed_flatpak = "Installé · Flatpak"
+in_config = "Tuile dans config.toml"
+not_installed_flatpak = "Non installé · s'installe depuis Flathub, sans mot de passe"
+not_installed_apt = "Non installé · installe le paquet {package} (demande le mot de passe)"
+not_installed_none = "Non installé · Flatpak ou apt est nécessaire pour l'installer"
+disabled = "Désactivé"
+a_install = "A : installer"
+confirm_install = "A : confirmer (gros téléchargement)"
+installing = "Installation…"
+installing_detail = "Téléchargement et installation, cela peut prendre plusieurs minutes"
+installing_toast = "Installation de {name} : cela peut prendre plusieurs minutes, tu peux continuer en attendant."
+installed = "{name} installé : sa tuile est sur l'accueil."
+install_failed = "Impossible d'installer {name} : {error}"
+no_installer = "Impossible d'installer {name} ici : installe Flatpak, ou {name} depuis ta distribution."
+not_found_after = "installé, mais introuvable ensuite"
+cancelled = "fenêtre de mot de passe annulée"
+no_password_dialog = "aucune fenêtre de mot de passe disponible (installe-le depuis une session de bureau)"
+added_detail = "{command} · ajoutée ici"
+already_toast = "« {name} » est déjà sur l'accueil."
+
+[system_add]
+title = "Ajouter une application système"
+subtitle = "Tape pour filtrer les programmes installés, ou tape une commande"
+prompt = "A / Entrée : saisir un nom"
+editing = "Entrée : ajouter le premier · Échap : annuler"
+hint = "ex. Firefox   ·   Kodi   ·   retroarch -f"
+count = { one = "1 programme", other = "{n} programmes" }
+no_match = "Aucun programme installé ne correspond à « {query} »"
+command = "Commande · {command}"
+already = "Sur l'accueil"
 
 [web]
 title = "Applications web"

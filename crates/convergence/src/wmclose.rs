@@ -6,6 +6,9 @@
 //! (its cookie save interval) are lost.
 //!
 //! Used as the supervisor's close hook; signals remain the fallback.
+//!
+//! [`window_titled`] tells whether a window is open, for apps that hand over
+//! to an instance already running (Steam's Big Picture).
 
 use std::fs;
 
@@ -77,4 +80,69 @@ fn process_group(pid: i32) -> Option<i32> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let rest = &stat[stat.rfind(')')? + 1..];
     rest.split_whitespace().nth(2)?.parse().ok()
+}
+
+/// Is a window whose title contains `part` on screen? (Windows the window
+/// manager lists; without one, the mapped top-level windows.)
+pub fn window_titled(part: &str) -> bool {
+    std::env::var_os("DISPLAY").is_some() && with_titled(part, |_, _| Ok(())).unwrap_or(0) > 0
+}
+
+/// Ask the windows whose title contains `part` to close (their ✕).
+pub fn close_titled(part: &str) -> bool {
+    if std::env::var_os("DISPLAY").is_none() {
+        return false;
+    }
+    let sent = with_titled(part, |conn, w| {
+        let atom = |name: &[u8]| -> Result<u32, Box<dyn std::error::Error>> {
+            Ok(conn.intern_atom(false, name)?.reply()?.atom)
+        };
+        let (wm_protocols, wm_delete) = (atom(b"WM_PROTOCOLS")?, atom(b"WM_DELETE_WINDOW")?);
+        let msg = ClientMessageEvent::new(32, w, wm_protocols, [wm_delete, x11rb::CURRENT_TIME, 0, 0, 0]);
+        conn.send_event(false, w, EventMask::NO_EVENT, msg)?;
+        conn.flush()?;
+        Ok(())
+    });
+    sent.unwrap_or(0) > 0
+}
+
+type Conn = x11rb::rust_connection::RustConnection;
+
+/// Runs `f` on each window titled `part`; how many there were.
+fn with_titled(
+    part: &str,
+    mut f: impl FnMut(&Conn, Window) -> Result<(), Box<dyn std::error::Error>>,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    use x11rb::protocol::xproto::MapState;
+    let (conn, screen) = x11rb::connect(None)?;
+    let root = conn.setup().roots[screen].root;
+    let atom = |name: &[u8]| -> Result<u32, Box<dyn std::error::Error>> {
+        Ok(conn.intern_atom(false, name)?.reply()?.atom)
+    };
+    let (client_list, net_name, utf8) = (atom(b"_NET_CLIENT_LIST")?, atom(b"_NET_WM_NAME")?, atom(b"UTF8_STRING")?);
+    let mut windows: Vec<Window> = conn
+        .get_property(false, root, client_list, AtomEnum::WINDOW, 0, 4096)?
+        .reply()?
+        .value32()
+        .map(|v| v.collect())
+        .unwrap_or_default();
+    if windows.is_empty() {
+        for w in conn.query_tree(root)?.reply()?.children {
+            if conn.get_window_attributes(w)?.reply()?.map_state == MapState::VIEWABLE {
+                windows.push(w);
+            }
+        }
+    }
+    let mut n = 0;
+    for w in windows {
+        let mut title = conn.get_property(false, w, net_name, utf8, 0, 1024)?.reply()?.value;
+        if title.is_empty() {
+            title = conn.get_property(false, w, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 1024)?.reply()?.value;
+        }
+        if String::from_utf8_lossy(&title).contains(part) {
+            f(&conn, w)?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }

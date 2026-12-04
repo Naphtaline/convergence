@@ -18,6 +18,7 @@ mod prefs;
 mod siteicon;
 mod hotkey;
 mod state;
+mod systemapps;
 mod translate;
 mod ui;
 mod webapps;
@@ -135,7 +136,7 @@ fn main() -> ExitCode {
     let webapps_path = paths::webapps_file();
     let (added, webapps_warning) = webapps::load(&webapps_path);
     warnings.extend(webapps_warning);
-    let (merged, merge_warnings) = webapps::merge(loaded.apps.clone(), &added);
+    let (merged, merge_warnings) = webapps::merge(loaded.apps.clone(), &added, systemapps::installed_tiles(&loaded.apps));
     warnings.extend(merge_warnings);
     let needs_browser = merged.iter().any(|a| a.kind.uses_browser());
     if browser.is_none() && needs_browser {

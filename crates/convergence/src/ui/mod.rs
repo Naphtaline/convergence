@@ -134,7 +134,28 @@ pub struct LauncherApp {
     input: InputKind,
     pad_name: Option<String>,
     bridge_error: Option<String>,
+    /// The running app's TV window (Steam's Big Picture): leaving it means
+    /// going home. Also what is followed when the app handed over to an
+    /// instance already open, with no process of ours left.
+    following: Option<Following>,
 }
+
+/// See [`LauncherApp::following`].
+struct Following {
+    /// Part of the window title.
+    title: &'static str,
+    /// Seen at least once: its closing means the app was left.
+    seen: bool,
+    /// The launched process quit at once, handing over to an instance
+    /// already running: no process of ours to stop.
+    handed_over: bool,
+    /// Never seen by then (handed over only): give up and come back.
+    until: Option<Instant>,
+    next_check: Instant,
+}
+
+/// How long a handed-over app may take to show its window.
+const HANDOFF_WAIT: Duration = Duration::from_secs(30);
 
 impl LauncherApp {
     pub fn new(
@@ -150,7 +171,8 @@ impl LauncherApp {
         warnings: Vec<String>,
     ) -> Self {
         let config_apps = config.apps;
-        let (apps, _) = crate::webapps::merge(config_apps.clone(), &webapps.saved);
+        let system = crate::systemapps::installed_tiles(&config_apps);
+        let (apps, _) = crate::webapps::merge(config_apps.clone(), &webapps.saved, system);
         let carousel = Carousel::new(apps.len()).with_layout(prefs.prefs.layout());
         LauncherApp {
             labels,
@@ -178,6 +200,7 @@ impl LauncherApp {
             input: InputKind::Keyboard,
             pad_name: None,
             bridge_error: None,
+            following: None,
         }
     }
 
@@ -323,7 +346,8 @@ impl LauncherApp {
     /// the settings screen is only shown at home).
     fn rebuild_tiles(&mut self) {
         let focused = self.apps.get(self.carousel.focus).map(|a| a.id.clone());
-        let (apps, warnings) = crate::webapps::merge(self.config_apps.clone(), &self.webapps.saved);
+        let system = crate::systemapps::installed_tiles(&self.config_apps);
+        let (apps, warnings) = crate::webapps::merge(self.config_apps.clone(), &self.webapps.saved, system);
         if let Some(w) = warnings.into_iter().next() {
             self.notify(w, true);
         }
@@ -421,6 +445,15 @@ impl LauncherApp {
                 self.running = Some(index);
                 self.launched_at = Some(Instant::now());
                 self.shared.set_mode(mode);
+                let app = &self.apps[index];
+                *self.shared.stop_command.lock().unwrap() = crate::systemapps::stop_command(app);
+                self.following = crate::systemapps::handoff_window(app).map(|title| Following {
+                    title,
+                    seen: false,
+                    handed_over: false,
+                    until: None,
+                    next_check: Instant::now(),
+                });
             }
             Err(e) => {
                 let msg = if e.kind() == std::io::ErrorKind::NotFound {
@@ -437,12 +470,14 @@ impl LauncherApp {
     /// Close the foreground app and come back.
     fn home(&mut self, ctx: &egui::Context) {
         self.shared.go_home();
+        self.stop_handed_over();
         self.returned(ctx);
     }
 
     fn returned(&mut self, ctx: &egui::Context) {
         self.running = None;
         self.launched_at = None;
+        self.following = None;
         ctx.send_viewport_cmd(ViewportCommand::Focus);
     }
 
@@ -458,6 +493,7 @@ impl LauncherApp {
                 UiEvent::Home => {
                     self.input = InputKind::Pad;
                     if self.running.is_some() {
+                        self.stop_handed_over();
                         self.returned(ctx);
                     } else if self.settings_open {
                         self.settings_open = false;
@@ -524,11 +560,57 @@ impl LauncherApp {
             Err(_) => None,
         };
         if let Some(r) = report {
+            // Quit at once, without error, for an app that hands over to an
+            // instance already running (Steam): stay "in the app" (pad left
+            // to it) while its window is open.
+            let quick = !r.requested && r.code == Some(0) && r.ran_for < Duration::from_secs(4);
+            let handoff = self.apps.get(r.app_index).and_then(crate::systemapps::handoff_window).filter(|_| quick);
+            if let Some(title) = handoff {
+                let now = Instant::now();
+                self.following =
+                    Some(Following { title, seen: false, handed_over: true, until: Some(now + HANDOFF_WAIT), next_check: now });
+                return;
+            }
             self.shared.set_mode(Mode::Launcher);
             if !r.requested && r.ran_for < Duration::from_secs(4) && r.code.unwrap_or(0) != 0 {
                 self.notify(tr!("launch.exited", name = r.name, code = r.code.unwrap_or(-1)), true);
             }
             self.returned(ctx);
+        }
+        self.follow_window(ctx);
+    }
+
+    /// Going home from an app that handed over (no process of ours for the
+    /// supervisor to stop): quit it with its stop command (`steam
+    /// -shutdown`), else close its window like its ✕.
+    fn stop_handed_over(&self) {
+        let Some(f) = self.following.as_ref().filter(|f| f.handed_over) else { return };
+        let Some(app) = self.running.and_then(|i| self.apps.get(i)) else { return };
+        // Sent to no instance, a stop command could start one.
+        if !crate::systemapps::is_running(app) {
+            return;
+        }
+        let stopped = self.shared.stop_command.lock().unwrap().clone().is_some_and(|cmd| crate::systemapps::run_detached(&cmd));
+        if !stopped {
+            crate::wmclose::close_titled(f.title);
+        }
+    }
+
+    /// Back home once the followed window closed (left from inside the app),
+    /// or never showed up after a hand-over: the app is stopped too.
+    fn follow_window(&mut self, ctx: &egui::Context) {
+        let Some(f) = self.following.as_mut() else { return };
+        let now = Instant::now();
+        if now < f.next_check {
+            return;
+        }
+        f.next_check = now + Duration::from_secs(1);
+        if crate::wmclose::window_titled(f.title) {
+            f.seen = true;
+        } else if f.seen || f.until.is_some_and(|u| now >= u) {
+            // Like the home button: our process (if any) is stopped, a
+            // handed-over app gets its stop command.
+            self.home(ctx);
         }
     }
 

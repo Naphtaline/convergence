@@ -32,6 +32,8 @@ room = "Convergence UI"                # top-left label (menus show their path a
 # pause = 1          # seconds between requests
 
 # ── Apps (one [[app]] block per tile, in display order) ──────────────────
+# Steam gets its tile by itself once installed (Settings › System apps can
+# install it); other programs can be added there too, without editing this file.
 # kind = "native"  : runs `command`
 # kind = "webapp"  : `url` in a chrome-less full-screen Chromium window (own profile)
 # kind = "browser" : a regular Chromium window, for couch browsing
@@ -40,7 +42,7 @@ room = "Convergence UI"                # top-left label (menus show their path a
 #              subtitle is its site); `name` is required except for browser
 #              and settings tiles
 # icon       = film | music | play | globe | tv | gamepad | folder | app
-#              or a service logo: youtube | spotify | kodi | crunchyroll
+#              or a service logo: youtube | spotify | kodi | crunchyroll | steam
 #              or a picture file: "/path/icon.png" / "~/…"
 #              (left out: guessed from the name/command/URL, else by kind)
 # color      = cyan | green | rose | indigo | amber | violet, or a hex colour like #e50914

@@ -5,6 +5,9 @@
 //! ├─ Display: home screen layout (row / grid)
 //! ├─ Language: the interface language (built-in ones + locales/*.toml)
 //! │  └─ Add: a list of languages; one picked becomes a file to translate
+//! ├─ System apps: built-in ones (Steam: installed → hide / show, not
+//! │  installed → install); added programs can be removed
+//! │  └─ Add: a field filtering the installed programs as it is typed
 //! ├─ Web apps: every web app tile; added ones can be removed,
 //! │  config.toml ones hidden / shown again
 //! │  └─ Add: one field — a link, optionally after a name
@@ -30,6 +33,7 @@ use super::theme::{self, Grid};
 use super::{spinner, text, InputKind};
 use crate::extensions::{self, Extension, Installed, Release, SearchResult, Source, UserInput};
 use crate::state::UiEvent;
+use crate::systemapps::{self, DesktopApp, Found, Installer, SystemApp, UserSystemApp};
 use crate::webapps::{self, Saved, UserWebApp};
 
 const LEFT: f32 = 72.0;
@@ -40,6 +44,9 @@ const ROW_GAP: f32 = 10.0;
 const VISIBLE_ROWS: usize = 4;
 const FIELD_ID: &str = "settings-extension-field";
 const WEB_FIELD_ID: &str = "settings-webapp-field";
+const SYS_FIELD_ID: &str = "settings-system-field";
+/// Programs listed under the field at most.
+const MAX_SUGGESTIONS: usize = 60;
 
 /// Result of a worker thread.
 #[derive(Debug)]
@@ -51,6 +58,17 @@ pub enum ExtEvent {
     Publisher { store_id: String, name: Option<String> },
     /// Icon of a web app tile just added.
     WebIcon { id: String, result: Result<crate::siteicon::SiteIcon, String> },
+    /// A built-in system app (Steam) finished installing.
+    SystemInstalled { id: String, result: Result<(), String> },
+}
+
+/// A built-in system app and whether it is here.
+struct Builtin {
+    app: &'static SystemApp,
+    found: Option<Found>,
+    installing: bool,
+    /// config.toml already has a tile for it: nothing to do here.
+    in_config: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -85,10 +103,12 @@ enum Page {
     AddWeb = 5,
     Language = 6,
     AddLanguage = 7,
+    SystemApps = 8,
+    AddSystem = 9,
 }
 
 /// Menu entries, in order.
-const MENU: [Page; 4] = [Page::Display, Page::Language, Page::WebApps, Page::Extensions];
+const MENU: [Page; 5] = [Page::Display, Page::Language, Page::SystemApps, Page::WebApps, Page::Extensions];
 
 /// State of the name search on the add page.
 enum Search {
@@ -140,8 +160,18 @@ impl Item {
 pub struct SettingsPage {
     page: Page,
     /// Focused item, per page.
-    focus: [usize; 8],
+    focus: [usize; 10],
     layout: Layout,
+    /// Built-in system apps (Steam), installed or not.
+    builtin: Vec<Builtin>,
+    installer: Option<Installer>,
+    /// Programs added as tiles.
+    system_apps: Vec<UserSystemApp>,
+    /// Installed programs (.desktop entries), read when the Add page opens.
+    desktop_apps: Vec<DesktopApp>,
+    /// Programs that already have a home tile.
+    home_keys: std::collections::HashSet<String>,
+    sys_field: String,
     /// Tiles added from a link (Applications web), and every tile id in use
     /// (a new tile must not share another's browser profile).
     webapps: Vec<UserWebApp>,
@@ -215,8 +245,26 @@ impl SettingsPage {
             .collect();
         SettingsPage {
             page: Page::Menu,
-            focus: [0; 8],
+            focus: [0; 10],
             layout,
+            builtin: {
+                let keys = systemapps::keys_of(config_apps);
+                systemapps::CATALOGUE
+                    .iter()
+                    .map(|app| Builtin {
+                        app,
+                        found: systemapps::find(app),
+                        installing: false,
+                        in_config: config_apps.iter().any(|a| a.id == app.id)
+                            || keys.iter().any(|k| systemapps::is_builtin_program(app, k)),
+                    })
+                    .collect()
+            },
+            installer: systemapps::installer(),
+            system_apps: saved.system.clone(),
+            desktop_apps: Vec::new(),
+            home_keys: systemapps::keys_of(apps),
+            sys_field: String::new(),
             webapps: saved.apps.clone(),
             hidden: saved.hidden.clone(),
             config_webapps: config_apps
@@ -320,6 +368,7 @@ impl SettingsPage {
             || matches!(self.search, Search::Running(_))
             || !self.fetching_icons.is_empty()
             || crate::translate::any_running()
+            || self.builtin.iter().any(|b| b.installing)
     }
 
     /// Breadcrumb (after the shell's name), page title and subtitle.
@@ -336,6 +385,10 @@ impl SettingsPage {
             Page::Add => (crumbs(&["settings.title", "ext.crumb", "common.add"]), "ext_add.title", "ext_add.subtitle"),
             Page::WebApps => (crumbs(&["settings.title", "web.title"]), "web.title", "web.subtitle"),
             Page::AddWeb => (crumbs(&["settings.title", "web.title", "common.add"]), "web_add.title", "web_add.subtitle"),
+            Page::SystemApps => (crumbs(&["settings.title", "system.title"]), "system.title", "system.subtitle"),
+            Page::AddSystem => {
+                (crumbs(&["settings.title", "system.title", "common.add"]), "system_add.title", "system_add.subtitle")
+            }
         };
         (path, tr!(title), tr!(subtitle))
     }
@@ -395,6 +448,8 @@ impl SettingsPage {
             Page::AddLanguage => self.addable_languages().len(),
             Page::WebApps => 1 + self.config_webapps.len() + self.webapps.len(),
             Page::AddWeb => 1,
+            Page::SystemApps => 1 + self.builtin.len() + self.system_apps.len(),
+            Page::AddSystem => 1 + self.suggestions().len(),
             Page::Extensions => 2 + self.listed_rows().len(),
             Page::Add => 1 + self.results().len(),
         }
@@ -416,6 +471,16 @@ impl SettingsPage {
         self.page = page;
         self.edit_field = false;
         self.confirm_remove = None;
+        if page == Page::SystemApps {
+            // Installed or removed outside meanwhile?
+            for b in self.builtin.iter_mut().filter(|b| !b.installing) {
+                b.found = systemapps::find(b.app);
+            }
+            self.installer = systemapps::installer();
+        }
+        if page == Page::AddSystem && self.desktop_apps.is_empty() {
+            self.desktop_apps = systemapps::scan();
+        }
         if page == Page::Display {
             // Start on the layout in use, like the home screen starts on a tile.
             self.set_focus(layout_index(self.layout));
@@ -448,7 +513,10 @@ impl SettingsPage {
                 }
                 match self.page {
                     Page::Menu => return Outcome::Close,
-                    Page::Display | Page::Language | Page::Extensions | Page::WebApps => self.go(Page::Menu),
+                    Page::Display | Page::Language | Page::Extensions | Page::WebApps | Page::SystemApps => {
+                        self.go(Page::Menu)
+                    }
+                    Page::AddSystem => self.go(Page::SystemApps),
                     Page::Add => self.go(Page::Extensions),
                     Page::AddLanguage => {
                         self.go(Page::Language);
@@ -498,7 +566,11 @@ impl SettingsPage {
         if !std::mem::take(&mut self.pending_submit) {
             return None;
         }
-        Some(if self.page == Page::AddWeb { self.submit_web_field(tx, ctx) } else { self.submit_field(tx, ctx) })
+        Some(match self.page {
+            Page::AddWeb => self.submit_web_field(tx, ctx),
+            Page::AddSystem => self.submit_sys_field(),
+            _ => self.submit_field(tx, ctx),
+        })
     }
 
     fn activate(&mut self, idx: usize, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Outcome {
@@ -560,6 +632,20 @@ impl SettingsPage {
                 }
                 self.edit_field = true;
                 Outcome::Stay
+            }
+            Page::SystemApps => self.activate_system(idx, tx, ctx),
+            Page::AddSystem => {
+                if idx == 0 {
+                    if self.edit_field {
+                        return self.submit_sys_field();
+                    }
+                    self.edit_field = true;
+                    return Outcome::Stay;
+                }
+                match self.suggestions().into_iter().nth(idx - 1) {
+                    Some(found) => self.add_program(&found),
+                    None => Outcome::Stay,
+                }
             }
             Page::Display => self.set_layout(LAYOUTS[idx.min(1)]),
             Page::Extensions => match idx {
@@ -634,7 +720,122 @@ impl SettingsPage {
     }
 
     fn saved(&self) -> Saved {
-        Saved { hidden: self.hidden.clone(), apps: self.webapps.clone() }
+        Saved { hidden: self.hidden.clone(), apps: self.webapps.clone(), system: self.system_apps.clone() }
+    }
+
+    // ── system apps ─────────────────────────────────────────────────────
+
+    /// System apps page: 0 = "Add…", then the built-in apps, then the added programs.
+    fn activate_system(&mut self, idx: usize, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Outcome {
+        if idx == 0 {
+            self.sys_field.clear();
+            self.go(Page::AddSystem);
+            self.set_focus(0);
+            return Outcome::Stay;
+        }
+        let row = idx - 1;
+        let confirmed = self.confirm_remove == Some(row);
+        self.confirm_remove = None;
+        if let Some(b) = self.builtin.get(row) {
+            let (app, name) = (b.app, b.app.name);
+            if b.installing || b.in_config {
+                return Outcome::Stay;
+            }
+            if b.found.is_some() {
+                // Installed: hidden / shown like a config.toml web app.
+                if let Some(pos) = self.hidden.iter().position(|h| h == app.id) {
+                    self.hidden.remove(pos);
+                    return Outcome::WebApps(self.saved(), tr!("web.shown", name = name));
+                }
+                if !confirmed {
+                    self.confirm_remove = Some(row);
+                    return Outcome::Stay;
+                }
+                self.hidden.push(app.id.to_string());
+                return Outcome::WebApps(self.saved(), tr!("web.hidden_toast", name = name));
+            }
+            // Not installed: install it (after a second A: it is a big download).
+            let Some(how) = self.installer else {
+                return Outcome::Toast(tr!("system.no_installer", name = name), true);
+            };
+            if !confirmed {
+                self.confirm_remove = Some(row);
+                return Outcome::Stay;
+            }
+            self.builtin[row].installing = true;
+            let (tx, ctx) = (tx.clone(), ctx.clone());
+            worker(move || {
+                let result = systemapps::install(app, how);
+                let _ = tx.send(UiEvent::Extension(ExtEvent::SystemInstalled { id: app.id.to_string(), result }));
+                ctx.request_repaint();
+            });
+            return Outcome::Toast(tr!("system.installing_toast", name = name), false);
+        }
+        let i = row - self.builtin.len();
+        if i >= self.system_apps.len() {
+            return Outcome::Stay;
+        }
+        if !confirmed {
+            self.confirm_remove = Some(row);
+            return Outcome::Stay;
+        }
+        let gone = self.system_apps.remove(i);
+        if let Some(k) = systemapps::program_key(&gone.command) {
+            self.home_keys.remove(&k);
+        }
+        self.set_focus(idx);
+        Outcome::WebApps(self.saved(), tr!("web.removed", name = gone.name))
+    }
+
+    /// Programs matching the field, then the command typed in full if it
+    /// is one that isn't listed.
+    fn suggestions(&self) -> Vec<DesktopApp> {
+        let mut list: Vec<DesktopApp> =
+            systemapps::suggest(&self.desktop_apps, &self.sys_field).into_iter().take(MAX_SUGGESTIONS).cloned().collect();
+        if !self.sys_field.trim().is_empty() {
+            if let Some(cmd) = systemapps::typed_command(&self.sys_field) {
+                let key = systemapps::program_key(&cmd.command);
+                let listed = list.iter().any(|a| systemapps::program_key(&a.command) == key && a.command == cmd.command);
+                if !listed {
+                    list.push(cmd);
+                }
+            }
+        }
+        list
+    }
+
+    /// Already a home tile (config.toml, built-in or added)?
+    fn on_home(&self, found: &DesktopApp) -> bool {
+        let Some(key) = systemapps::program_key(&found.command) else { return false };
+        self.home_keys.contains(&key)
+            || self.builtin.iter().any(|b| b.found.is_some() && systemapps::is_builtin_program(b.app, &key))
+    }
+
+    fn add_program(&mut self, found: &DesktopApp) -> Outcome {
+        if self.on_home(found) {
+            return Outcome::Toast(tr!("system.already_toast", name = found.name), false);
+        }
+        let app = UserSystemApp::new(found, &self.taken_ids);
+        let msg = tr!("web.added", name = app.name);
+        if let Some(k) = systemapps::program_key(&app.command) {
+            self.home_keys.insert(k);
+        }
+        self.taken_ids.push(app.id.clone());
+        self.system_apps.push(app);
+        self.sys_field.clear();
+        self.go(Page::SystemApps);
+        self.set_focus(self.builtin.len() + self.system_apps.len());
+        Outcome::WebApps(self.saved(), msg)
+    }
+
+    /// Enter in the field: the first match.
+    fn submit_sys_field(&mut self) -> Outcome {
+        self.edit_field = false;
+        match self.suggestions().into_iter().next() {
+            Some(found) => self.add_program(&found),
+            None if self.sys_field.trim().is_empty() => Outcome::Stay,
+            None => Outcome::Toast(tr!("system_add.no_match", query = self.sys_field.trim()), true),
+        }
     }
 
     fn is_hidden(&self, w: &UserWebApp) -> bool {
@@ -768,6 +969,21 @@ impl SettingsPage {
                 None
             }
             ExtEvent::Publisher { name: None, .. } => None,
+            ExtEvent::SystemInstalled { id, result } => {
+                let b = self.builtin.iter_mut().find(|b| b.app.id == id)?;
+                b.installing = false;
+                b.found = systemapps::find(b.app);
+                let name = b.app.name;
+                match result {
+                    Ok(()) => {
+                        self.hidden.retain(|h| *h != id);
+                        // Rebuild the home tiles: the new one appears.
+                        self.outcome = Some(Outcome::WebApps(self.saved(), String::new()));
+                        Some((tr!("system.installed", name = name), false))
+                    }
+                    Err(e) => Some((tr!("system.install_failed", name = name, error = e), true)),
+                }
+            }
             ExtEvent::WebIcon { id, result } => {
                 self.fetching_icons.retain(|f| *f != id);
                 let quiet = self.quiet_icons.contains(&id);
@@ -860,6 +1076,22 @@ impl SettingsPage {
                     0 => {}
                     n => web_detail.push_str(&format!(" · {}", tr!("menu.web_hidden", n = n))),
                 }
+                let shown: Vec<&str> = self
+                    .builtin
+                    .iter()
+                    .filter(|b| b.found.is_some() && !b.in_config && !self.hidden.iter().any(|h| h == b.app.id))
+                    .map(|b| b.app.name)
+                    .chain(self.system_apps.iter().map(|a| a.name.as_str()))
+                    .collect();
+                let mut sys_detail = match shown.len() {
+                    0 => tr!("menu.system_none"),
+                    n => tr!("menu.web_tiles", n = n, names = shown.join(", ")),
+                };
+                let missing: Vec<&str> =
+                    self.builtin.iter().filter(|b| b.found.is_none() && !b.in_config).map(|b| b.app.name).collect();
+                if !missing.is_empty() {
+                    sys_detail.push_str(&format!(" · {}", tr!("menu.system_not_installed", names = missing.join(", "))));
+                }
                 let current = crate::i18n::current();
                 let language = crate::i18n::available().into_iter().find(|(c, _)| *c == current).map(|(_, n)| n);
                 MENU.iter()
@@ -870,6 +1102,7 @@ impl SettingsPage {
                         ),
                         Page::Language => Item::button(&tr!("language.title"), &language.clone().unwrap_or(current.clone())),
                         Page::WebApps => Item::button(&tr!("web.title"), &shorten(&web_detail, 90)),
+                        Page::SystemApps => Item::button(&tr!("system.title"), &shorten(&sys_detail, 90)),
                         _ => {
                             let mut item = Item::button(&tr!("ext.title"), &shorten(&ext_detail, 90));
                             if let n @ 1.. = self.updates() {
@@ -922,6 +1155,105 @@ impl SettingsPage {
             }
             // The field, drawn by draw_web_field().
             Page::AddWeb => vec![Item::new("", "")],
+            Page::SystemApps => {
+                let mut items = vec![Item::button(&tr!("system.add_button"), &tr!("system.add_button_detail"))];
+                for (n, b) in self.builtin.iter().enumerate() {
+                    let row_focused = focused == n + 1;
+                    let confirm = self.confirm_remove == Some(n);
+                    let hidden = self.hidden.iter().any(|h| h == b.app.id);
+                    let mut item = Item::new(b.app.name, String::new());
+                    match &b.found {
+                        _ if b.in_config => {
+                            item.detail = tr!("system.in_config");
+                        }
+                        _ if b.installing => {
+                            item.detail = tr!("system.installing_detail");
+                            item.status = tr!("system.installing");
+                            item.busy = true;
+                        }
+                        Some(found) => {
+                            item.detail = match found {
+                                Found::Program(p) => tr!("system.installed_program", path = p.display()),
+                                Found::Flatpak => tr!("system.installed_flatpak"),
+                            };
+                            if hidden {
+                                item.detail.push_str(&format!(" · {}", tr!("web.hidden_detail")));
+                            }
+                            if confirm {
+                                item.status = tr!("web.confirm_hide");
+                                item.color = theme::ERROR;
+                                item.strong = true;
+                            } else if hidden && row_focused {
+                                item.status = tr!("web.show_again");
+                                item.color = theme::FOCUS;
+                                item.strong = true;
+                            } else if hidden {
+                                item.status = tr!("web.hidden");
+                            } else if row_focused {
+                                item.status = tr!("web.hide");
+                            } else {
+                                item.check = true;
+                            }
+                        }
+                        None => {
+                            item.detail = match self.installer {
+                                Some(Installer::Flatpak) => tr!("system.not_installed_flatpak"),
+                                Some(Installer::Apt) => tr!("system.not_installed_apt", package = b.app.apt),
+                                None => tr!("system.not_installed_none"),
+                            };
+                            if confirm {
+                                item.status = tr!("system.confirm_install");
+                                item.color = theme::FOCUS;
+                                item.strong = true;
+                            } else if row_focused && self.installer.is_some() {
+                                item.status = tr!("system.a_install");
+                                item.color = theme::FOCUS;
+                                item.strong = true;
+                            } else {
+                                item.status = tr!("system.disabled");
+                            }
+                        }
+                    }
+                    items.push(item);
+                }
+                let fixed = self.builtin.len();
+                for (i, a) in self.system_apps.iter().enumerate() {
+                    let mut item =
+                        Item::new(&a.name, tr!("system.added_detail", command = shorten(&systemapps::short_command(&a.command), 80)));
+                    if self.confirm_remove == Some(fixed + i) {
+                        item.status = tr!("web.confirm_remove");
+                        item.color = theme::ERROR;
+                        item.strong = true;
+                    } else if focused == fixed + i + 1 {
+                        item.status = tr!("web.remove");
+                    }
+                    items.push(item);
+                }
+                items
+            }
+            Page::AddSystem => {
+                let mut items = vec![Item::new("", "")]; // the text field is drawn instead
+                for (n, found) in self.suggestions().iter().enumerate() {
+                    let program = systemapps::short_command(&found.command);
+                    let detail = match &found.generic {
+                        // Typed in full, not from the applications menu.
+                        _ if !self.desktop_apps.contains(found) => tr!("system_add.command", command = shorten(&program, 90)),
+                        Some(g) => format!("{} · {}", shorten(g, 50), shorten(&program, 70)),
+                        None => shorten(&program, 100),
+                    };
+                    let mut item = Item::new(shorten(&found.name, 62), detail);
+                    if self.on_home(found) {
+                        item.status = tr!("system_add.already");
+                        item.check = true;
+                    } else if focused == n + 1 {
+                        item.status = tr!("language.a_add");
+                        item.color = theme::FOCUS;
+                        item.strong = true;
+                    }
+                    items.push(item);
+                }
+                items
+            }
             // Drawn as cards by draw_layout_cards().
             Page::Display => Vec::new(),
             Page::Language => {
@@ -1083,7 +1415,7 @@ impl SettingsPage {
             let item = &items[idx];
             let y = LIST_Y + slot as f32 * (ROW_H + ROW_GAP);
             let rect = g.r(LEFT, y, WIDTH, ROW_H);
-            let is_field = matches!(page, Page::Add | Page::AddWeb) && idx == 0;
+            let is_field = matches!(page, Page::Add | Page::AddWeb | Page::AddSystem) && idx == 0;
             // The text field handles its own clicks.
             if !is_field {
                 let resp = ui.interact(rect, egui::Id::new(("settings-item", page as usize, idx)), Sense::click());
@@ -1101,6 +1433,8 @@ impl SettingsPage {
             if is_field {
                 if page == Page::AddWeb {
                     self.draw_web_field(ui, p, g, rect, focus == 0);
+                } else if page == Page::AddSystem {
+                    self.draw_sys_field(ui, p, g, rect, focus == 0, items.len() - 1);
                 } else {
                     self.draw_field(ui, p, g, rect, focus == 0, t);
                 }
@@ -1269,6 +1603,29 @@ impl SettingsPage {
         }
     }
 
+    fn draw_sys_field(&mut self, ui: &mut egui::Ui, p: &Painter, g: &Grid, rect: Rect, focused: bool, matches: usize) {
+        let query = self.sys_field.trim().to_string();
+        let (label, color) = match (self.edit_field, matches) {
+            (_, 0) if !query.is_empty() => (tr!("system_add.no_match", query = shorten(&query, 60)), theme::ERROR),
+            (true, n) => (format!("{} · {}", tr!("system_add.count", n = n), tr!("system_add.editing")), theme::MUTED),
+            (false, _) if focused => (tr!("system_add.prompt"), theme::FOCUS),
+            (false, n) => (tr!("system_add.count", n = n), theme::MUTED),
+        };
+        text(p, rect.left_top() + vec2(g.s(24.0), g.s(22.0)), &label, g.s(15.0), false, color, Align2::LEFT_BOTTOM, 0.0);
+        let input_rect =
+            Rect::from_min_max(rect.left_top() + vec2(g.s(22.0), g.s(27.0)), rect.right_bottom() - vec2(g.s(22.0), g.s(5.0)));
+        let id = egui::Id::new(SYS_FIELD_ID);
+        let edit = egui::TextEdit::singleline(&mut self.sys_field)
+            .id(id)
+            .font(FontId::proportional(g.s(20.0)))
+            .text_color(theme::TEXT)
+            .hint_text(tr!("system_add.hint"))
+            .frame(false)
+            .desired_width(input_rect.width());
+        let resp = ui.put(input_rect, edit);
+        self.field_focus(ui, &resp, id);
+    }
+
     fn draw_web_field(&mut self, ui: &mut egui::Ui, p: &Painter, g: &Grid, rect: Rect, focused: bool) {
         let (label, color) = match (&self.web_error, self.edit_field) {
             (Some(e), _) => (shorten(e, 110), theme::ERROR),
@@ -1388,7 +1745,7 @@ mod tests {
         let (tx, ctx) = ctx();
         assert_eq!(p.titles().0, ["Settings"], "tests run in English");
         assert_eq!(p.back_label(), "Back to home");
-        p.set_focus(3);
+        p.set_focus(4);
         p.action(UiAction::Activate, &tx, &ctx);
         assert_eq!(p.page, Page::Extensions);
         assert_eq!(p.titles().0, ["Settings", "Extensions"]);
@@ -1467,10 +1824,90 @@ mod tests {
     }
 
     #[test]
+    fn system_apps_install_hide_and_add() {
+        let (mut p, dir) = page("system");
+        let (tx, ctx) = ctx();
+        p.set_focus(2);
+        p.action(UiAction::Activate, &tx, &ctx);
+        assert_eq!(p.page, Page::SystemApps);
+        assert_eq!(p.titles().0, ["Settings", "System apps"]);
+        assert_eq!(p.len(), 2, "add button + Steam");
+        // Whatever this computer has: Steam not installed, Flatpak available.
+        // (In tests, worker() drops the job: nothing is ever installed.)
+        p.builtin[0].found = None;
+        p.builtin[0].in_config = false;
+        p.installer = Some(Installer::Flatpak);
+        p.set_focus(1);
+        let item = &p.items(1)[1];
+        assert_eq!((item.title.as_str(), item.status.as_str()), ("Steam", "A: install"));
+        assert_eq!(p.items(0)[1].status, "Disabled", "unfocused");
+        // A twice: a big download, so it asks first.
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Stay));
+        assert_eq!(p.items(1)[1].status, "A: confirm (large download)");
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Toast(_, false)));
+        assert!(p.builtin[0].installing && p.busy());
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Stay), "nothing while installing");
+        let msg = p.on_event(ExtEvent::SystemInstalled { id: "steam".into(), result: Err("no network".into()) }, &tx, &ctx);
+        assert_eq!(msg, Some(("Can't install Steam: no network".into(), true)));
+        assert!(!p.builtin[0].installing);
+        // No way to install it here: says so. (The event looked for Steam
+        // again, on this computer: pretend once more it isn't there.)
+        p.builtin[0].found = None;
+        p.installer = None;
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Toast(_, true)));
+        // Installed: hidden after A twice, shown again with one A.
+        p.builtin[0].found = Some(Found::Program("/usr/games/steam".into()));
+        assert_eq!(p.items(1)[1].detail, "Installed · /usr/games/steam");
+        p.action(UiAction::Activate, &tx, &ctx);
+        let Outcome::WebApps(saved, _) = p.action(UiAction::Activate, &tx, &ctx) else { panic!("not hidden") };
+        assert_eq!(saved.hidden, ["steam"]);
+        let Outcome::WebApps(saved, _) = p.action(UiAction::Activate, &tx, &ctx) else { panic!("not shown") };
+        assert!(saved.hidden.is_empty());
+
+        // Add a program: the list narrows as the name is typed.
+        let app = |name: &str, cmd: &str| DesktopApp {
+            name: name.into(),
+            generic: None,
+            command: vec![cmd.into()],
+            icon: None,
+            search: cmd.into(),
+        };
+        p.desktop_apps = vec![app("Firefox", "firefox"), app("GIMP", "gimp"), app("Steam", "steam")];
+        p.set_focus(0);
+        p.action(UiAction::Activate, &tx, &ctx);
+        assert_eq!(p.page, Page::AddSystem);
+        assert_eq!(p.titles().0, ["Settings", "System apps", "Add"]);
+        assert_eq!(p.len(), 4, "field + every program while empty");
+        assert_eq!(p.items(0)[3].status, "On the home screen", "Steam is installed");
+        p.sys_field = "gi".into();
+        assert_eq!(p.items(0).iter().skip(1).map(|i| i.title.clone()).collect::<Vec<_>>(), ["GIMP"]);
+        // Enter in the field adds the first match.
+        p.edit_field = true;
+        let Outcome::WebApps(saved, msg) = p.submit_sys_field() else { panic!("not added") };
+        assert_eq!(msg, "“GIMP” added to the home screen.");
+        assert_eq!((saved.system[0].id.as_str(), saved.system[0].command.clone()), ("sys-gimp", vec!["gimp".to_string()]));
+        assert_eq!((p.page, p.focus()), (Page::SystemApps, 2), "on the new row");
+        assert_eq!(p.items(2)[2].detail, "gimp · added here");
+        // Twice: already on the home screen.
+        p.go(Page::AddSystem);
+        p.sys_field = "GIMP".into();
+        assert!(matches!(p.submit_sys_field(), Outcome::Toast(_, false)));
+        p.sys_field = "zzz-no-such-program".into();
+        assert!(matches!(p.submit_sys_field(), Outcome::Toast(_, true)));
+        // Removed after A twice.
+        p.go(Page::SystemApps);
+        p.set_focus(2);
+        p.action(UiAction::Activate, &tx, &ctx);
+        let Outcome::WebApps(saved, _) = p.action(UiAction::Activate, &tx, &ctx) else { panic!("not removed") };
+        assert!(saved.system.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn web_apps_add_and_remove() {
         let (mut p, dir) = page("web");
         let (tx, ctx) = ctx();
-        p.set_focus(2);
+        p.set_focus(3);
         p.action(UiAction::Activate, &tx, &ctx);
         assert_eq!(p.page, Page::WebApps);
         assert_eq!(p.len(), 2, "add button + the configured web app");
@@ -1569,8 +2006,8 @@ mod tests {
         p.check_updates_quietly(&tx, &ctx);
         assert!(p.on_event(ExtEvent::Checked { id: "ubol".into(), result: Ok(rel("2.0")), then_install: false }, &tx, &ctx).is_none());
         assert_eq!(p.updates(), 1);
-        assert!(p.items(0)[3].dot, "Browser extensions");
-        assert!(p.items(0)[3].detail.starts_with("1 update available"));
+        assert!(p.items(0)[4].dot, "Browser extensions");
+        assert!(p.items(0)[4].detail.starts_with("1 update available"));
         p.go(Page::Extensions);
         assert_eq!(p.focus(), 2, "opens on the extension to update");
         assert!(p.items(0)[2].dot, "the extension's row");
@@ -1598,6 +2035,7 @@ mod tests {
         let saved = Saved {
             hidden: vec![],
             apps: vec![app("none", None), app("gone", Some(&dir.join("gone.png"))), app("ok", Some(&have))],
+            system: vec![],
         };
         let mut p = SettingsPage::open(&dir, &[], &[], &[], &saved, Layout::Row);
         p.fetch_missing_icons(&tx, &ctx);

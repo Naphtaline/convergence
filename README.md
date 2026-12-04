@@ -211,6 +211,43 @@ A tile with `kind = "settings"` opens **Settings**, a menu of sections
   has DeepL translate it in the background (see below). Reopening the
   page re-reads the files and shows how much of each is translated;
   untranslated texts show in English.
+- **System apps**: programs installed on the computer.
+  - **Steam** is built in. When it is installed (system package, e.g.
+    `steam-installer`, or the Flathub Flatpak), its tile appears on the home
+    screen by itself, with the Steam logo, and opens Big Picture
+    (`steam -bigpicture steam://open/bigpicture`: the flag for a fresh start,
+    the link for a Steam already running). Steam reads the controller itself.
+  - Convergence follows the Big Picture window. Leaving Big Picture from
+    inside Steam brings the home screen back, so Steam's desktop window never
+    shows on the TV.
+  - Steam may already be running (in the tray, say). The command then hands
+    over and quits at once. Convergence still follows the window: the
+    controller stays with Steam while it is open, and Convergence gives up
+    after 30 s if it never shows.
+  - **Back home, Steam is stopped**, whichever way you go back: Guide, A on
+    the "Steam is open" screen, `convergence home`, or leaving Big Picture.
+    Convergence runs `steam -shutdown` (Steam's clean exit;
+    `flatpak run com.valvesoftware.Steam -shutdown` for the Flatpak).
+    - A Steam that isn't running is left alone, so the command can't start
+      it instead.
+    - If Steam is still there 5 s later, the usual fallback applies:
+      SIGTERM, then kill.
+  - When Steam is missing, the list shows it as *Disabled*, and **A** twice
+    installs it in the background. With Flatpak available, that is
+    `flatpak install --user flathub com.valvesoftware.Steam`: no password,
+    about a gigabyte to download. Otherwise it runs
+    `pkexec apt-get install steam-installer`, which asks for the
+    administrator password in a desktop session's password dialog.
+  - Installed, **A** twice hides its tile and **A** shows it again.
+  - A Steam tile written in `config.toml` takes precedence over the built-in one.
+  - *Add a system app…* lists the programs of the applications menu (their
+    `.desktop` files, Flatpak ones included). Typing filters the list as you
+    go: names starting with the text come first, then words of the name,
+    generic names, keywords and executables. A or Enter adds the program as
+    a native tile, with its icon when the theme has a PNG. A command typed in
+    full (`retroarch -f`) works too, if its program is on `$PATH`.
+  - Added programs are saved in `webapps.toml` (`[[system]]`), and **A**
+    twice removes one.
 - **Web apps**: turn any site into a home tile. *Add* takes a
   link (`https://www.arte.tv`, `netflix.com`…), optionally after a name
   (`Ma radio https://radio.example.org`); otherwise the name comes from the

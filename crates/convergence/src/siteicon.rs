@@ -215,6 +215,13 @@ fn resolve(base: &str, href: &str) -> Option<String> {
 
 /// The icon's dominant hue (opaque, colourful pixels grouped by hue), or
 /// `None` when it is mostly black / white / grey.
+/// Main colour (`#rrggbb`) of a picture file, as for site icons.
+pub fn color_of_file(path: &Path) -> Option<String> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let [r, g, b] = main_color(&img)?;
+    Some(format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
 fn main_color(img: &RgbaImage) -> Option<[u8; 3]> {
     const BINS: usize = 12;
     let mut bins = [(0u64, [0u64; 3]); BINS];

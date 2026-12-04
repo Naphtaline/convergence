@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.3
 
 - **Spotify Connect in the background.** While no app is open, the TV can
   show up in the Spotify app of every phone on the local network

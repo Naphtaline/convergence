@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "convergence"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "convergence-core",
  "eframe",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "convergence-core"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "core-foundation"

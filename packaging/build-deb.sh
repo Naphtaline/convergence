@@ -5,10 +5,19 @@
 #   packaging/build-deb.sh --small    smaller binary for low-power boxes
 #
 # Needs: cargo, dpkg-deb, dpkg-shlibdeps (package dpkg-dev). No root needed.
-# Maintainer field: $DEBFULLNAME <$DEBEMAIL>, else your git name and email.
+# Maintainer field: $DEBFULLNAME <$DEBEMAIL> (default: the project's maintainer).
 # Install the result with:  sudo apt install ./target/debian/convergence_*.deb
 
+# Started with `sh build-deb.sh`: run again with bash.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
+
+# Started with sudo: build as the user instead (root isn't needed, and
+# root-owned files in target/ would break their next cargo build).
+if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+    echo "No need for sudo: building as $SUDO_USER." >&2
+    exec sudo -u "$SUDO_USER" -H -- bash "$0" "$@"
+fi
 
 PROFILE=release
 REVISION=${REVISION:-1}
@@ -26,8 +35,11 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 
-for tool in cargo dpkg-deb dpkg-shlibdeps; do
-    command -v "$tool" >/dev/null || die "$tool is missing (sudo apt install dpkg-dev, and Rust from https://rustup.rs)."
+# rustup installs cargo in ~/.cargo/bin, which may not be on PATH here.
+command -v cargo >/dev/null || PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+command -v cargo >/dev/null || die "cargo is missing: install Rust from https://rustup.rs."
+for tool in dpkg-deb dpkg-shlibdeps; do
+    command -v "$tool" >/dev/null || die "$tool is missing: sudo apt install dpkg-dev"
 done
 
 VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "$SRC/Cargo.toml")
@@ -35,9 +47,8 @@ VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "$
 ARCH=$(dpkg --print-architecture)
 DESCRIPTION=$(sed -n 's/^description *= *"\(.*\)"/\1/p' "$SRC/crates/convergence/Cargo.toml")
 
-NAME=${DEBFULLNAME:-$(git -C "$SRC" config user.name 2>/dev/null || true)}
-EMAIL=${DEBEMAIL:-$(git -C "$SRC" config user.email 2>/dev/null || true)}
-[ -n "$NAME" ] && [ -n "$EMAIL" ] || die "Set DEBFULLNAME and DEBEMAIL (the package's Maintainer field)."
+NAME=${DEBFULLNAME:-Naphtaline}
+EMAIL=${DEBEMAIL:-contact_me_threw_github@not_a_domain.com}
 
 say "Building convergence $VERSION ($PROFILE)"
 ( cd "$SRC" && cargo build --locked --profile "$PROFILE" -p convergence )

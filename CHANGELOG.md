@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.4
 
 - **Multimedia keys of the keyboard.** The Convergence session has no
   desktop environment, so nothing handled them. The volume keys (up,

@@ -260,6 +260,7 @@ not_found_after = "installed, but not found afterwards"
 cancelled = "password dialog cancelled"
 no_password_dialog = "no password dialog available (install it from a desktop session)"
 added_detail = "{command} · added here"
+config_detail = "{command} · config.toml"
 already_toast = "“{name}” is already on the home screen."
 
 [terminal]

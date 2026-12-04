@@ -163,14 +163,14 @@ impl UserWebApp {
     }
 }
 
-/// The home tiles, in order: config.toml's (minus the hidden web apps), the
+/// The home tiles, in order: config.toml's (minus the hidden web apps and programs), the
 /// installed built-in system apps (`system`, minus the hidden ones), the
 /// added programs, then the added web apps — all before the Paramètres tile
 /// (or at the end if there is none).
 pub fn merge(mut apps: Vec<AppEntry>, saved: &Saved, system: Vec<AppEntry>) -> (Vec<AppEntry>, Vec<String>) {
     let mut warnings = Vec::new();
-    // Only web apps can be hidden: never the Paramètres tile, say.
-    apps.retain(|a| !(matches!(a.kind, AppKind::WebApp { .. }) && saved.hidden.contains(&a.id)));
+    // Only web apps and programs can be hidden: never the Paramètres tile, say.
+    apps.retain(|a| !(matches!(a.kind, AppKind::WebApp { .. } | AppKind::Native { .. }) && saved.hidden.contains(&a.id)));
     let at = apps.iter().position(|a| a.kind == AppKind::Settings).unwrap_or(apps.len());
     let base = apps.len();
     let mut new: Vec<AppEntry> = system.into_iter().filter(|a| !saved.hidden.contains(&a.id)).collect();
@@ -217,12 +217,18 @@ mod tests {
     fn merged_before_settings_as_webapps() {
         let w = parse_input("https://www.arte.tv", &[], &[]).unwrap();
         let s = parse_input("Musique https://open.spotify.com", &[], &[]).unwrap();
-        let config = vec![app("Films", "browser"), app("Vieux", "webapp"), app("Paramètres", "settings")];
-        let saved = Saved { hidden: vec!["vieux".into(), "parametres".into()], apps: vec![w, s], system: vec![] };
+        let nas = AppEntry::from_raw(
+            RawApp { name: "NAS".into(), kind: "native".into(), command: vec!["kodi".into()], ..Default::default() },
+            0,
+        )
+        .unwrap();
+        let config = vec![app("Films", "browser"), app("Vieux", "webapp"), nas, app("Paramètres", "settings")];
+        let saved =
+            Saved { hidden: vec!["vieux".into(), "nas".into(), "parametres".into()], apps: vec![w, s], system: vec![] };
         let (apps, warnings) = merge(config, &saved, vec![]);
         assert!(warnings.is_empty());
         let names: Vec<_> = apps.iter().map(|a| a.name.as_str()).collect();
-        assert_eq!(names, ["Films", "Arte", "Musique", "Paramètres"], "web app hidden, settings never");
+        assert_eq!(names, ["Films", "Arte", "Musique", "Paramètres"], "web app and program hidden, settings never");
         assert!(matches!(apps[1].kind, AppKind::WebApp { .. }));
         assert_eq!(apps[1].subtitle, "arte.tv");
         assert_eq!(apps[1].icon, Icon::Globe);

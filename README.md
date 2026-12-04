@@ -19,7 +19,10 @@ keyboard and trackpad.
   sponsored tiles on its home screens, with nothing to install.
 - **System apps**: Steam and Kodi are built in: shown once installed, and
   installed from Settings when they're not. Steam opens in Big Picture and
-  closes when you go home. Add any other program by typing its name.
+  closes when you go home. Add any other program by typing its name. Every
+  tile can leave the home screen from Settings: the ones added there are
+  removed, the ones written in `config.toml` are hidden (shown again with
+  **A**).
 - **Updates**: at start-up, Convergence itself (its GitHub releases), browser
   extensions and system apps (Flatpak or apt) are checked for updates. An
   orange dot leads to them in Settings, where **A** installs them. Convergence
@@ -36,7 +39,7 @@ Everything is set up from the **Settings** tile:
 | Display | tiles in a row or a grid |
 | Resolution | the TV's native one by default; another is kept only if you confirm it within 15 s |
 | Language | English, French, Spanish, or ~30 more translated by DeepL |
-| System apps | Steam, Kodi, and any program installed on the computer |
+| System apps | Steam, Kodi, and any program installed on the computer; hide or remove tiles |
 | Web apps | add a site from its link, hide or remove tiles |
 | Browser extensions | install from the Chrome Web Store or GitHub, with updates |
 | Software update | new versions of Convergence: download, install, restart |

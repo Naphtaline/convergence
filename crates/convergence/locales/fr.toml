@@ -251,6 +251,7 @@ not_found_after = "installé, mais introuvable ensuite"
 cancelled = "fenêtre de mot de passe annulée"
 no_password_dialog = "aucune fenêtre de mot de passe disponible (installe-le depuis une session de bureau)"
 added_detail = "{command} · ajoutée ici"
+config_detail = "{command} · config.toml"
 already_toast = "« {name} » est déjà sur l'accueil."
 
 [terminal]

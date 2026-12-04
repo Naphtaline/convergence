@@ -116,6 +116,14 @@ struct Builtin {
     in_config: bool,
 }
 
+/// A program tile from config.toml: listed under System apps, it can be
+/// hidden from the home screen (its id in `hidden`), not deleted.
+struct ConfigProgram {
+    id: String,
+    name: String,
+    command: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 enum Status {
     /// Not checked yet.
@@ -249,6 +257,7 @@ pub struct SettingsPage {
     /// Web app tiles from config.toml: listed too; they can be hidden from
     /// the home screen (their ids in `hidden`), not deleted.
     config_webapps: Vec<UserWebApp>,
+    config_programs: Vec<ConfigProgram>,
     hidden: Vec<String>,
     taken_ids: Vec<String>,
     /// "Add a web app" field.
@@ -369,6 +378,15 @@ impl SettingsPage {
                 .filter_map(|a| match &a.kind {
                     AppKind::WebApp { url, .. } => {
                         Some(UserWebApp { id: a.id.clone(), name: a.name.clone(), url: url.clone(), icon: None, color: None })
+                    }
+                    _ => None,
+                })
+                .collect(),
+            config_programs: config_apps
+                .iter()
+                .filter_map(|a| match &a.kind {
+                    AppKind::Native { command } => {
+                        Some(ConfigProgram { id: a.id.clone(), name: a.name.clone(), command: command.clone() })
                     }
                     _ => None,
                 })
@@ -770,7 +788,7 @@ impl SettingsPage {
             Page::AddLanguage => self.addable_languages().len(),
             Page::WebApps => 1 + self.config_webapps.len() + self.webapps.len(),
             Page::AddWeb => 1,
-            Page::SystemApps => 1 + self.builtin.len() + self.system_apps.len(),
+            Page::SystemApps => 1 + self.builtin.len() + self.config_programs.len() + self.system_apps.len(),
             Page::AddSystem => 1 + self.suggestions().len(),
             Page::Extensions => 2 + self.listed_rows().len(),
             Page::Add => 1 + self.results().len(),
@@ -1225,7 +1243,22 @@ impl SettingsPage {
             });
             return Outcome::Toast(tr!("system.installing_toast", name = name), false);
         }
-        let i = row - self.builtin.len();
+        let row_c = row - self.builtin.len();
+        if let Some(c) = self.config_programs.get(row_c) {
+            // A config.toml tile: hidden / shown, like a config.toml web app.
+            let (id, name) = (c.id.clone(), c.name.clone());
+            if let Some(pos) = self.hidden.iter().position(|h| *h == id) {
+                self.hidden.remove(pos);
+                return Outcome::WebApps(self.saved(), tr!("web.shown", name = name));
+            }
+            if !confirmed {
+                self.confirm_remove = Some(row);
+                return Outcome::Stay;
+            }
+            self.hidden.push(id);
+            return Outcome::WebApps(self.saved(), tr!("web.hidden_toast", name = name));
+        }
+        let i = row_c - self.config_programs.len();
         if i >= self.system_apps.len() {
             return Outcome::Stay;
         }
@@ -1282,7 +1315,7 @@ impl SettingsPage {
         self.system_apps.push(app);
         self.sys_field.clear();
         self.go(Page::SystemApps);
-        self.set_focus(self.builtin.len() + self.system_apps.len());
+        self.set_focus(self.builtin.len() + self.config_programs.len() + self.system_apps.len());
         Outcome::WebApps(self.saved(), msg)
     }
 
@@ -1606,6 +1639,7 @@ impl SettingsPage {
                     .iter()
                     .filter(|b| b.found.is_some() && !b.in_config && !self.hidden.iter().any(|h| h == b.app.id))
                     .map(|b| b.app.name)
+                    .chain(self.config_programs.iter().filter(|c| !self.hidden.contains(&c.id)).map(|c| c.name.as_str()))
                     .chain(self.system_apps.iter().map(|a| a.name.as_str()))
                     .collect();
                 let mut sys_detail = match shown.len() {
@@ -1764,7 +1798,31 @@ impl SettingsPage {
                     }
                     items.push(item);
                 }
-                let fixed = self.builtin.len();
+                let before = self.builtin.len();
+                for (i, c) in self.config_programs.iter().enumerate() {
+                    let n = before + i;
+                    let hidden = self.hidden.contains(&c.id);
+                    let mut detail = tr!("system.config_detail", command = shorten(&systemapps::short_command(&c.command), 70));
+                    if hidden {
+                        detail.push_str(&format!(" · {}", tr!("web.hidden_detail")));
+                    }
+                    let mut item = Item::new(&c.name, detail);
+                    if self.confirm_remove == Some(n) {
+                        item.status = tr!("web.confirm_hide");
+                        item.color = theme::ERROR;
+                        item.strong = true;
+                    } else if hidden && focused == n + 1 {
+                        item.status = tr!("web.show_again");
+                        item.color = theme::FOCUS;
+                        item.strong = true;
+                    } else if hidden {
+                        item.status = tr!("web.hidden");
+                    } else if focused == n + 1 {
+                        item.status = tr!("web.hide");
+                    }
+                    items.push(item);
+                }
+                let fixed = before + self.config_programs.len();
                 for (i, a) in self.system_apps.iter().enumerate() {
                     let mut item =
                         Item::new(&a.name, tr!("system.added_detail", command = shorten(&systemapps::short_command(&a.command), 80)));
@@ -2677,6 +2735,27 @@ mod tests {
         p.action(UiAction::Back, &tx, &ctx);
         assert_eq!(p.page, Page::Menu);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn config_programs_hide_and_show() {
+        let (mut p, dir) = page("configprog");
+        let (tx, ctx) = ctx();
+        p.config_programs.push(ConfigProgram { id: "nas".into(), name: "Films du NAS".into(), command: vec!["kodi".into()] });
+        p.go(Page::SystemApps);
+        let row = 1 + p.builtin.len();
+        assert_eq!(p.len(), row + 1, "add button + built-ins + the config.toml program");
+        p.set_focus(row);
+        let item = &p.items(row)[row];
+        assert_eq!((item.title.as_str(), item.detail.as_str()), ("Films du NAS", "kodi · config.toml"));
+        // Hidden after A twice, shown again with one A.
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Stay));
+        let Outcome::WebApps(saved, _) = p.action(UiAction::Activate, &tx, &ctx) else { panic!("not hidden") };
+        assert_eq!(saved.hidden, ["nas"]);
+        assert!(p.items(row)[row].detail.ends_with("hidden from the home screen"), "{}", p.items(row)[row].detail);
+        let Outcome::WebApps(saved, _) = p.action(UiAction::Activate, &tx, &ctx) else { panic!("not shown") };
+        assert!(saved.hidden.is_empty());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

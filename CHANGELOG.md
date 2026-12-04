@@ -12,6 +12,10 @@
 - **Kodi installed as a Flatpak** now opens from a `config.toml` tile that
   runs `kodi` (it said "kodi not found"): with no `kodi` command, the tile
   runs `flatpak run tv.kodi.Kodi`. The same goes for Steam.
+- **Hide program tiles from `config.toml`.** Settings › System apps now
+  lists them too; **A** twice hides one from the home screen, **A** shows it
+  again, like the `config.toml` web apps. Tiles added from Settings are
+  still removed for good.
 
 ## 1.0.1
 

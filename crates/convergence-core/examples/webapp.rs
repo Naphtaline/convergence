@@ -24,6 +24,7 @@ fn main() {
         executable: launch::discover_browser(std::env::var("CONVERGENCE_BROWSER").ok().as_deref())
             .expect("no Chromium-family browser found"),
         profiles_dir: std::env::temp_dir().join("convergence-demo-profiles"),
+        extensions_dir: std::env::temp_dir().join("convergence-demo-extensions"),
         extra_args: std::env::var("CONVERGENCE_EXTRA").map(|s| s.split(' ').map(String::from).collect()).unwrap_or_default(),
     };
     let spec = launch::build(&app, Some(&browser)).unwrap();

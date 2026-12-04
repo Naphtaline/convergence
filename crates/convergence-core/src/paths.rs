@@ -25,12 +25,32 @@ pub fn config_file() -> PathBuf {
     config_dir().join("config.toml")
 }
 
+/// Choices made in the Paramètres screen (written by the shell).
+pub fn preferences_file() -> PathBuf {
+    config_dir().join("preferences.toml")
+}
+
 /// `~/.local/share/convergence`
+/// Web app tiles added from Paramètres (written by the shell).
+pub fn webapps_file() -> PathBuf {
+    config_dir().join("webapps.toml")
+}
+
 pub fn data_dir() -> PathBuf {
     xdg("XDG_DATA_HOME", &[".local", "share"]).join(APP)
 }
 
+/// Unpacked Chromium extensions (`extensions = ["name"]` in the config).
+pub fn extensions_dir() -> PathBuf {
+    data_dir().join("extensions")
+}
+
 /// Chromium profiles, one sub-folder per web app.
+/// Site icons of web app tiles added from Paramètres.
+pub fn icons_dir() -> PathBuf {
+    data_dir().join("icons")
+}
+
 pub fn profiles_dir() -> PathBuf {
     data_dir().join("profiles")
 }

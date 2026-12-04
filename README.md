@@ -1,72 +1,62 @@
 # Convergence
 
-A lightweight Smart-TV shell for Linux, written in Rust. It turns any small PC
-plugged into a TV into a "salon" box: a full-screen home screen you drive with
-a game controller (Xbox 360 layout) **or** a couch keyboard + trackpad, which
-opens native apps (Kodi, Spotify…) and web apps that look and behave like
-installed applications.
+A lightweight Smart-TV shell for Linux, written in Rust. Plug a small PC into
+a TV and get a full-screen home screen driven by a game controller (Xbox
+layout) or a couch keyboard and trackpad. It opens native programs (Kodi,
+Steam…) and web apps (YouTube, Spotify…) that look like installed apps.
 
-![mockup](docs/maquette-smart-tv.svg)
+![Home screen](docs/home.png)
 
-## Status — v0.1 "basic UI"
+| Settings | System apps |
+|---|---|
+| ![Settings](docs/settings.png) | ![System apps](docs/system-apps.png) |
 
-- ✅ Home screen matching the mockup: SALON header, clock and date, "Accueil", tile carousel, A/B hint footer
-- ✅ Controller, keyboard and mouse navigation (the hints follow the last input used; the cursor hides itself)
-- ✅ Three app kinds: `native`, `webapp` (chrome-less Chromium window), `browser`
-- ✅ Gamepad → keyboard/mouse bridge inside apps (uinput), per-app opt-out for apps with native pad support (Kodi)
-- ✅ A "home" button that always works: Guide, Back+Start, or `convergence home`
-- ✅ One app at a time, closed cleanly (whole process group), crash/exit detection
-- ✅ TOML config, created on first run; a bad config never leaves the TV on a blank screen
-- ✅ Single instance + control socket (`convergence launch youtube`)
+## Features
 
-## How the "embedded browser" works
+- **Home screen** as a row or a grid of tiles, driven by pad, keyboard or mouse.
+- **Web apps**: any site becomes a tile, opened full screen in Chromium with its
+  own profile (logins kept). The site's icon and colour are fetched for the tile.
+- **System apps**: Steam is built in. It shows up once installed, opens in Big
+  Picture and is shut down when you go home. If it's missing, Settings installs
+  it (Flatpak, else apt). Any other program can be added, with autocompletion
+  from the applications menu.
+- **Browser extensions** from the Chrome Web Store or GitHub, with update checks.
+- **Languages**: English, French, Spanish built in. More can be added from
+  Settings and translated automatically with DeepL.
+- **Controller everywhere**: inside apps, the pad drives a virtual keyboard
+  and mouse (uinput). **Guide** (or Back+Start) always brings you home.
+- **Robust**: one app at a time, closed cleanly, crash detection, and a bad
+  config never leaves the TV blank.
 
-Web apps are rendered by **Chromium in app + kiosk mode** (`--app=URL --kiosk`):
-one full-screen window with no tabs, address bar, menus or infobars, so the page
-looks and behaves like an installed app. Each web app gets **its own profile**
-(`~/.local/share/convergence/profiles/<id>`), so logins stay separate, and launching
-never "hands off" to a browser that is already open.
+## Install
 
-Why not embed Chromium inside the launcher process (CEF)? CEF adds ~200 MB of
-binaries, a C++ toolchain, and a renderer that never stops running. With a separate
-Chromium process the shell itself stays at a few MB of RAM while you watch
-something. When you return home, the web app is closed completely. The trade-off:
-the launcher doesn't draw *inside* the web page (no overlay on top of YouTube).
-The Guide button still works, because the shell reads the controller from its own
-thread at all times. An in-process CEF backend can be added later behind
-`AppKind::WebApp` without touching the UI.
-
-## Architecture
-
-```
-crates/
-  convergence-core/   std-only, unit-tested, no GUI
-    apps.rs           tile model + validation (native | webapp | browser)
-    launch.rs         AppEntry → command line (Chromium flags, browser discovery)
-    supervisor.rs     one foreground app, process groups, SIGTERM→SIGKILL
-    input.rs          Router: pad → launcher actions OR key/mouse events
-    uinput.rs         virtual keyboard + virtual mouse (/dev/uinput)
-    ipc.rs            unix socket: show | home | quit | launch <id>
-    nav.rs, clock.rs, paths.rs
-  convergence/        the binary
-    ui/               egui home screen (1280×720 design grid, scaled to the screen)
-    gamepad.rs        gilrs thread → Router → UI or uinput
-    config.rs         ~/.config/convergence/config.toml
-```
-
-Threads: **UI** (egui, repaints only when needed: ~1 fps when idle, for the
-clock), **gamepad** (gilrs at 60–120 Hz; also handles "home" while an app is
-in front), **ipc** (socket).
-
-## Build
-
-Rust ≥ 1.80. System packages:
+Debian, Ubuntu, Mint, Raspberry Pi OS:
 
 ```sh
-# Debian / Ubuntu / Raspberry Pi OS
-sudo apt install build-essential pkg-config libudev-dev \
-     libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev \
-     libgl1-mesa-dev libwayland-dev chromium
+sudo apt install ./convergence_0.1.0-1_amd64.deb
+```
+
+This adds `/usr/bin/convergence`, a **Convergence TV** login session (choose it
+in your display manager, with auto-login for a TV box) and the udev rule that
+lets the controller drive apps. Removing the package keeps your settings in
+`~/.config/convergence`.
+
+To build the package yourself (Rust ≥ 1.80, the build packages below and
+`dpkg-dev`):
+
+```sh
+packaging/build-deb.sh            # → target/debian/convergence_<version>-1_<arch>.deb
+packaging/build-deb.sh --small    # smaller binary for low-power boxes
+```
+
+Build on the oldest release you target, once per architecture.
+
+## Build from source
+
+```sh
+# Debian / Ubuntu
+sudo apt install build-essential pkg-config libudev-dev libx11-dev libxcursor-dev \
+     libxrandr-dev libxi-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev chromium
 # Fedora
 sudo dnf install gcc pkgconf systemd-devel libX11-devel libXcursor-devel libXrandr-devel \
      libXi-devel libxkbcommon-devel mesa-libGL-devel wayland-devel chromium
@@ -75,95 +65,145 @@ sudo pacman -S base-devel systemd libx11 libxcursor libxrandr libxi libxkbcommon
 ```
 
 ```sh
-cargo build --release                 # target/release/convergence
 cargo run --release -- --windowed     # try it in a 1280×720 window
-cargo build --profile small           # smaller binary for low-power boxes
-cargo test -p convergence-core        # core logic tests
+cargo test                            # all tests
 ```
 
-Try the web-app launcher alone (opens a kiosk window for 10 s, then closes it):
+Without the package, two steps are manual:
 
-```sh
-cargo run -p convergence-core --example webapp -- https://www.youtube.com/tv 10
-```
+- **Controller inside apps**:
 
-### Controller inside apps (uinput)
+  ```sh
+  sudo cp packaging/99-convergence-uinput.rules /etc/udev/rules.d/
+  echo uinput | sudo tee /etc/modules-load.d/uinput.conf
+  sudo modprobe uinput && sudo udevadm control --reload && sudo udevadm trigger
+  ```
 
-To drive web apps with the pad, the shell creates a virtual keyboard and mouse.
-Allow it once:
+- **TV login session**:
 
-```sh
-sudo cp packaging/99-convergence-uinput.rules /etc/udev/rules.d/
-echo uinput | sudo tee /etc/modules-load.d/uinput.conf
-sudo modprobe uinput && sudo udevadm control --reload && sudo udevadm trigger
-```
-
-Without this, everything else works and the shell shows a notice: use the
-keyboard and trackpad inside apps, and Guide still brings you home.
-
-### Boot straight into TV mode
-
-```sh
-sudo install -m755 target/release/convergence /usr/local/bin/
-sudo install -m755 packaging/convergence-session /usr/local/bin/
-sudo cp packaging/convergence.desktop /usr/share/xsessions/
-```
-
-Then choose **Convergence TV** in your display manager (enable auto-login for a
-real TV box). The session starts `openbox`, if installed, for clean focus and
-stacking, and restarts the shell if it crashes.
+  ```sh
+  sudo install -m755 target/release/convergence packaging/convergence-session /usr/local/bin/
+  sudo cp packaging/convergence.desktop /usr/share/xsessions/
+  ```
 
 ## Controls
 
-| | Home screen | Inside an app (keyboard mode) |
+| | Home screen | Inside an app |
 |---|---|---|
 | D-pad / left stick | move | arrow keys |
 | **A** | open | Enter |
-| **B** | back to first tile | Escape (web apps) · Alt+← (browser) |
+| **B** | back | Escape (web apps) · Alt+← (browser) |
 | X / Y | – | Space / Backspace |
 | LB / RB | previous / next tile | Page Up / Page Down |
-| Right stick | – | mouse pointer |
-| RT · R3 / LT | – | left click / right click |
-| Start | open | Play/Pause |
-| **Guide**, or hold **Back** + press **Start** | – | **close app, back home** |
+| Right stick · RT / LT | – | mouse pointer · left / right click |
+| **Guide**, or **Back** + **Start** | – | **close the app, back home** |
 
-Keyboard on the home screen: arrows, Enter/Space, Esc/Backspace, Ctrl+Q to quit.
-Mouse: hover to focus, click to open. For a keyboard "home" key, bind
-`convergence home` to a shortcut in your window manager (e.g. Super+Esc).
+On a keyboard: arrows, Enter and Esc. In an app, Esc on a real keyboard goes
+home too. `convergence home`, `convergence launch <id>` and `convergence quit`
+control a running shell.
+
+## Settings
+
+The **Settings** tile has five pages:
+
+- **Display**: tiles as a row or a grid.
+- **Language**: switch at once, or *Add a language…* (~30 more, translated by DeepL).
+- **System apps**:
+  - Steam: installed → tile shown; missing → **A** installs it. **A** hides or shows the tile.
+  - *Add a system app…*: type a name and pick from the matching programs, or type a full command.
+- **Web apps**: *Add* takes a link (`netflix.com`), optionally after a name.
+  **A** removes an added site or hides a built-in one.
+- **Browser extensions**: search the Chrome Web Store, paste a store link or a
+  GitHub `owner/repo`, and install updates.
+
+Choices are saved in `~/.config/convergence/preferences.toml` and
+`webapps.toml`. Convergence never rewrites `config.toml`.
 
 ## Configuration
 
-`~/.config/convergence/config.toml` is written on first run (see
-`convergence --print-default-config`). Each `[[app]]` block is one tile:
+`~/.config/convergence/config.toml` is written on first run
+(`convergence --print-default-config` shows it). Each `[[app]]` is a tile:
 
 ```toml
 [[app]]
 name = "YouTube"
-subtitle = "Vue web intégrée"
-kind = "webapp"                         # native | webapp | browser
+kind = "webapp"                      # native | webapp | browser | settings
 url = "https://www.youtube.com/tv"
-user_agent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) …"   # optional
-icon = "play"                           # film music play globe tv gamepad folder app
-color = "rose"                          # cyan green rose indigo amber violet
-controller = "keyboard"                 # or "passthrough" (app reads the pad itself)
-back = "escape"                         # or "browser" (Alt+Left)
-args = []                               # extra command-line args
-# id = "youtube"                        # defaults to a slug of the name
+icon = "youtube"                     # film music play globe tv gamepad folder app,
+                                     # or a logo: youtube spotify kodi crunchyroll steam
+color = "rose"                       # cyan green rose indigo amber violet, or #rrggbb
+controller = "keyboard"              # or "passthrough": the app reads the pad itself
+extensions = ["ublock-origin-lite"]  # webapp/browser only
+
+[[app]]
+name = "Kodi"
+kind = "native"
+command = ["kodi"]
+controller = "passthrough"
 ```
 
-Global keys: `room`, `title`, `subtitle`, `controller_label`, `browser`
-(executable name or path; auto-detects chromium / google-chrome / brave / edge),
-`chromium_args` (e.g. `["--enable-features=VaapiVideoDecodeLinuxGL"]` for
-hardware video decoding).
+Other keys: `subtitle`, `user_agent`, `back = "browser"`, `args`, `id`.
+Top-level keys:
 
-Invalid tiles are skipped and reported on screen; a broken file falls back to
+- `title`, `subtitle`, `room`: home screen texts.
+- `browser`: auto-detects Chromium, Chrome, Brave or Edge.
+- `chromium_args`: extra Chromium flags, e.g. for hardware video decoding.
+- `[translation] key`: your DeepL key (a free one is enough).
+
+Invalid tiles are skipped and reported on screen. A broken file falls back to
 the default layout.
+
+## Translating
+
+Texts live in `crates/convergence/locales/<code>.toml`; anything missing shows
+in English. To add a language without rebuilding, use **Settings › Language ›
+Add a language…**. DeepL fills it in the background, needing only a free key
+in `config.toml`:
+
+```toml
+[translation]
+key = "…:fx"
+```
+
+Alternatively, copy [`en.toml`](crates/convergence/locales/en.toml) to
+`~/.config/convergence/locales/<code>.toml` and translate it by hand.
+Hand-made corrections are kept when DeepL runs again. To ship a language with
+the program, add its file to `locales/` and to `BUILT_IN` in `i18n.rs`.
+`cargo test` checks it.
+
+## How it works
+
+Web apps run in **Chromium in app + kiosk mode**: one full-screen window, no
+browser UI, one profile per app. Chromium is a separate process rather than
+embedded (CEF), so while you watch something, the shell itself uses only a
+few MB. It still catches the Guide button, because the controller is read on
+its own thread.
+
+```
+crates/
+  convergence-core/   std-only, no GUI, unit-tested
+    apps.rs           tile model and validation
+    launch.rs         tile → command line (Chromium flags, browser discovery)
+    supervisor.rs     one foreground app, clean close → SIGTERM → SIGKILL
+    input.rs          pad → launcher actions, or keys/mouse inside apps
+    uinput.rs         virtual keyboard and mouse
+    ipc.rs            control socket (home, launch, quit)
+  convergence/        the binary (egui)
+    ui/               home screen, Settings pages, drawn logos
+    config.rs         config.toml        prefs.rs     preferences.toml
+    webapps.rs        added tiles        siteicon.rs  site icons and colours
+    systemapps.rs     Steam, programs from the applications menu
+    extensions.rs     extension install and updates
+    i18n.rs           translations       translate.rs DeepL
+    gamepad.rs, hotkey.rs, wmclose.rs, state.rs
+    locales/          en.toml, fr.toml, es.toml
+packaging/            build-deb.sh, login session, udev rule
+```
 
 ## Roadmap ideas
 
-On-screen keyboard (pad text input in web apps) · settings screen (Wi-Fi,
-audio output, resolution) · power menu · custom tile images · HDMI-CEC remote
-(libcec) · optional in-process CEF web view · per-app pad mappings in config.
+On-screen keyboard · Wi-Fi, audio and resolution settings · power menu ·
+custom tile images · HDMI-CEC remote · more built-in system apps.
 
 ## License
 

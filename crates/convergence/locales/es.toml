@@ -1,0 +1,296 @@
+# Convergence — español. Consulta en.toml para las instrucciones.
+
+[meta]
+name = "Español"
+
+[date]
+format = "{weekday}, {day} de {month}"
+
+[date.weekday]
+sunday = "domingo"
+monday = "lunes"
+tuesday = "martes"
+wednesday = "miércoles"
+thursday = "jueves"
+friday = "viernes"
+saturday = "sábado"
+
+[date.month]
+january = "enero"
+february = "febrero"
+march = "marzo"
+april = "abril"
+may = "mayo"
+june = "junio"
+july = "julio"
+august = "agosto"
+september = "septiembre"
+october = "octubre"
+november = "noviembre"
+december = "diciembre"
+
+[home]
+title = "Inicio"
+subtitle = "Elige una app con el mando."
+empty = "No hay apps configuradas."
+empty_hint = "Añade bloques [[app]] en {file}"
+running = "Abierta"
+updates = { one = "Actualización", other = "{n} actualizaciones" }
+
+[tile]
+browser = "Navegador"
+browser_subtitle = "Navegador web"
+settings_subtitle = "Pantalla, idioma, apps"
+native_subtitle = "Aplicación"
+
+[footer]
+open = "Abrir"
+back = "Volver"
+back_home = "Volver al inicio"
+choose = "Elegir"
+close_app = "Cerrar la app"
+controller = "Mando"
+keyboard = "Teclado · panel táctil"
+
+[key]
+enter = "Intro"
+escape = "Esc"
+
+[overlay]
+starting = "Abriendo {name}…"
+open = "{name} está abierta"
+pad_bridge = "El mando controla la app: stick derecho = ratón, RT = clic."
+pad_unavailable = "Mando no disponible en las apps: usa el teclado y el panel táctil."
+pad_passthrough = "La app gestiona el mando por sí misma."
+home_title = "Volver al inicio:"
+home_how = "botón Guide · o mantén Back y pulsa Start · o `convergence home`"
+close = "Cerrar la app y volver"
+
+[pad]
+connected = "Mando conectado: {name}"
+disconnected = "Mando desconectado"
+bridge_unavailable = "El mando no puede controlar esta app ({error}). Consulta el README: regla udev de uinput."
+
+[launch]
+failed = "No se puede abrir {name}: {error}"
+not_found = "No se puede abrir {name}: no se encuentra «{program}»"
+exited = "{name} se ha detenido (código {code})"
+no_browser = "no se ha encontrado ningún navegador Chromium (instala chromium o indica `browser` en la configuración)"
+no_browser_warning = "No se ha encontrado ningún navegador Chromium: las apps web no podrán abrirse."
+empty_command = "comando vacío"
+not_a_program = "esta tesela no abre ningún programa"
+
+[ipc]
+unknown_app = "App desconocida: {id}"
+
+[file]
+not_saved = "No guardado ({file}): {error}"
+error_in = "Error en {file}: {error}"
+unreadable = "No se puede leer {file}: {error}"
+
+[config]
+unreadable = "No se puede leer la configuración ({error}): configuración por defecto"
+error = "Error en config.toml: {error} — configuración por defecto"
+bad_tile = "Tesela «{name}»: {problem}"
+
+[config.problem]
+name_required = "falta `name`"
+empty_command = "las apps nativas necesitan una lista `command` no vacía"
+webapp_url = "las apps web necesitan una `url` que empiece por http://, https:// o file:// (encontrado «{value}»)"
+invalid_url = "`url` no válida «{value}»"
+unknown_kind = "tipo desconocido «{value}» (native, webapp, browser o settings)"
+unknown_icon = "icono desconocido «{value}»"
+unknown_color = "color desconocido «{value}»"
+unknown_controller = "modo de mando desconocido «{value}»"
+unknown_back = "tecla de retroceso desconocida «{value}»"
+extensions = "`extensions` solo se aplica a las apps web y al navegador"
+
+[common]
+add = "Añadir"
+active = "Activo"
+error = "Error: {error}"
+name_error = "{name}: {error}"
+
+[settings]
+title = "Ajustes"
+subtitle = "Ajustes de Convergence"
+
+[menu]
+display_detail = "Teselas del inicio: {layout}"
+web_none = "Añadir un sitio como tesela del inicio"
+web_tiles = { one = "1 tesela: {names}", other = "{n} teselas: {names}" }
+web_hidden = { one = "1 oculta", other = "{n} ocultas" }
+ext_none = "Ninguna extensión instalada"
+ext_installed = { one = "1 instalada: {names}", other = "{n} instaladas: {names}" }
+ext_updates = { one = "1 actualización disponible · {detail}", other = "{n} actualizaciones disponibles · {detail}" }
+system_none = "Steam y los programas instalados en este ordenador"
+system_not_installed = "{names}: no instalado"
+
+[display]
+title = "Pantalla"
+subtitle = "Disposición de la pantalla de inicio"
+row = "Fila horizontal"
+row_detail = "Una fila que se desplaza en horizontal"
+grid = "Cuadrícula ({n} columnas)"
+grid_detail = "Una cuadrícula que se desplaza en vertical"
+
+[language]
+title = "Idioma"
+subtitle = "Idioma de la interfaz"
+built_in = "Incluido · {code}"
+from_file = "{file} · traducido al {percent} %"
+use = "A: usar"
+add_button = "Añadir un idioma…"
+add_button_detail = "Crea un archivo para traducir, a partir del inglés"
+add_title = "Añadir un idioma"
+add_subtitle = "Se convierte en un archivo para traducir; mientras tanto, sus textos se ven en inglés"
+a_add = "A: añadir"
+added = "{name} añadido: traduce {file} y luego elígelo aquí."
+add_failed = "No se puede añadir {name}: {error}"
+add_auto = "{code} · traducido automáticamente por DeepL"
+add_manual = "{code} · para traducir a mano (DeepL no lo ofrece)"
+
+[translate]
+started = "Traduciendo {name} con DeepL: alrededor de un minuto, puedes seguir mientras tanto."
+running = "{file} · traduciendo con DeepL… {percent} %"
+done = { one = "{name} traducido por DeepL (1 texto). Correcciones: en su archivo.", other = "{name} traducido por DeepL ({n} textos). Correcciones: en su archivo." }
+done_partly = "{name} traducido por DeepL ({n} textos; {kept} siguen en inglés). Correcciones: en su archivo."
+failed = "Traducción de {name} interrumpida: {error}. Elige de nuevo el idioma para reanudarla."
+bad_reply = "respuesta inesperada de DeepL"
+no_key = "no hay clave de DeepL: añade key = \"…\" en [translation] de config.toml (clave gratuita: deepl.com/pro-api)"
+bad_key = "DeepL ha rechazado la clave de config.toml"
+quota = "se ha agotado la cuota mensual de caracteres de la clave de DeepL"
+unsupported = "DeepL no traduce este idioma"
+
+[system]
+title = "Apps del sistema"
+subtitle = "Los programas instalados en este ordenador, como teselas del inicio"
+add_button = "Añadir una app del sistema…"
+add_button_detail = "Cualquier programa instalado en este ordenador"
+steam_subtitle = "Juegos"
+installed_program = "Instalado · {path}"
+installed_flatpak = "Instalado · Flatpak"
+in_config = "Tesela en config.toml"
+not_installed_flatpak = "No instalado · se instala desde Flathub, sin contraseña"
+not_installed_apt = "No instalado · instala el paquete {package} (pide la contraseña)"
+not_installed_none = "No instalado · se necesita Flatpak o apt para instalarlo"
+disabled = "Desactivado"
+a_install = "A: instalar"
+confirm_install = "A: confirmar (descarga grande)"
+installing = "Instalando…"
+installing_detail = "Descargando e instalando, puede tardar varios minutos"
+installing_toast = "Instalando {name}: puede tardar varios minutos, puedes seguir mientras tanto."
+installed = "{name} instalado: su tesela está en el inicio."
+install_failed = "No se puede instalar {name}: {error}"
+no_installer = "No se puede instalar {name} aquí: instala Flatpak, o {name} desde tu distribución."
+not_found_after = "instalado, pero no se encuentra después"
+cancelled = "ventana de contraseña cancelada"
+no_password_dialog = "no hay ventana de contraseña disponible (instálalo desde una sesión de escritorio)"
+added_detail = "{command} · añadida aquí"
+already_toast = "«{name}» ya está en el inicio."
+
+[system_add]
+title = "Añadir una app del sistema"
+subtitle = "Escribe para filtrar los programas instalados, o escribe un comando"
+prompt = "A / Intro: escribir un nombre"
+editing = "Intro: añadir el primero · Esc: cancelar"
+hint = "p. ej. Firefox   ·   Kodi   ·   retroarch -f"
+count = { one = "1 programa", other = "{n} programas" }
+no_match = "Ningún programa instalado coincide con «{query}»"
+command = "Comando · {command}"
+already = "En el inicio"
+
+[web]
+title = "Apps web"
+subtitle = "Sitios a pantalla completa, con su propia tesela en el inicio"
+add_button = "Añadir una app web…"
+add_button_detail = "A partir del enlace de un sitio"
+added_here = "añadida aquí"
+hidden_detail = "oculta en el inicio"
+hidden = "Oculta"
+hide = "A: ocultar del inicio"
+confirm_hide = "A: confirmar ocultación"
+show_again = "A: volver a mostrar"
+remove = "A: quitar del inicio"
+confirm_remove = "A: confirmar eliminación"
+icon_busy = "Icono…"
+shown = "«{name}» vuelve a estar en el inicio."
+hidden_toast = "«{name}» oculta del inicio."
+removed = "«{name}» quitada del inicio."
+added = "«{name}» añadida al inicio."
+icon_not_found = "{name}: icono no encontrado ({error})"
+no_icon = "este sitio no tiene ningún icono legible"
+
+[web_add]
+title = "Añadir una app web"
+subtitle = "A partir de un enlace; el nombre se deduce, o escríbelo delante"
+label = "Enlace del sitio"
+prompt = "A / Intro: escribir el enlace"
+editing = "Intro: añadir la tesela · Esc: cancelar"
+hint = "p. ej. https://www.arte.tv   ·   netflix.com   ·   Mi radio https://radio.example.org"
+preview = "Tesela «{name}» · {host}"
+empty = "Pega el enlace del sitio (p. ej. https://www.arte.tv)."
+not_a_link = "«{link}» no es un enlace (p. ej. https://www.arte.tv)."
+scheme = "El enlace debe empezar por http:// o https://."
+invalid = "«{link}» no es un enlace válido."
+duplicate = "Este sitio ya tiene su tesela: «{name}»."
+no_name = "No se puede deducir un nombre: escríbelo delante del enlace."
+
+[ext]
+title = "Extensiones del navegador"
+crumb = "Extensiones"
+subtitle = "Actualizaciones y nuevas extensiones para el navegador"
+check_button = "Buscar actualizaciones"
+check_button_detail = "Consulta Chrome Web Store y GitHub"
+add_button = "Añadir una extensión…"
+add_button_detail = "Por nombre, enlace de Chrome Web Store o repositorio de GitHub"
+checking = "Comprobando…"
+installing = "Instalando…"
+installed = "Instalada"
+not_installed = "No instalada"
+up_to_date = "Actualizada"
+version = "Versión {version}"
+available = "Versión {version} disponible · A: actualizar"
+a_install = "A: instalar"
+a_check = "A: comprobar"
+by = "de {name}"
+used_by = "usada por {names}"
+used_by_none = "no la usa ninguna tesela"
+no_source_status = "Sin fuente de actualizaciones"
+unknown_source = "fuente desconocida"
+nothing_to_check = "No hay extensiones que comprobar."
+already_installed = "{name} ya está instalada."
+no_source = "{name}: no se conoce ninguna fuente de actualizaciones."
+installing_from = "Instalando desde {origin}…"
+installed_toast = "{name} instalada (versión {version}). Activa la próxima vez que se abra el navegador."
+updated = "{name} actualizada (versión {version}). Activa la próxima vez que se abra el navegador."
+install_failed = "{name}: la instalación ha fallado ({error})"
+
+[ext.err]
+store_reply = "respuesta ilegible de Chrome Web Store"
+not_on_store = "extensión no encontrada en Chrome Web Store ({status})"
+no_version = "falta la versión"
+no_download = "falta el enlace de descarga"
+github_reply = "respuesta ilegible de GitHub ({error})"
+no_asset = "ningún archivo de extensión en la versión {version} de GitHub"
+bad_id = "identificador de extensión no válido «{id}»"
+incomplete = "descarga incompleta ({got} de {size} bytes)"
+no_program = "no se encuentra {program} ({error})"
+bad_archive = "archivo no válido: {error}"
+no_manifest = "el archivo no contiene ninguna extensión (manifest.json)"
+network = "red: {error}"
+
+[ext_add]
+title = "Añadir una extensión"
+subtitle = "Por nombre (búsqueda en Chrome Web Store), enlace o repositorio de GitHub"
+label = "Nombre, enlace o repositorio"
+prompt = "A / Intro: escribir un nombre o un enlace"
+editing = "Intro: buscar o instalar · Esc: cancelar"
+hint = "p. ej. SponsorBlock   ·   enlace de chromewebstore.google.com   ·   propietario/repo de GitHub"
+searching = "Buscando «{query}» en Chrome Web Store…"
+no_results = "Ningún resultado para «{query}»"
+results = { one = "1 resultado para «{query}» · A: instalar", other = "{n} resultados para «{query}» · A: instalar" }
+search_failed = "No se puede buscar: {error}"
+store_changed = "la página de búsqueda de Chrome Web Store ha cambiado; usa un enlace"
+empty = "Escribe el nombre de una extensión, un enlace o un identificador."
+bad_link = "Enlace no reconocido: usa un enlace de Chrome Web Store, o «propietario/repo» de GitHub."

@@ -42,21 +42,6 @@ impl LocalTime {
     pub fn hhmm(&self) -> String {
         format!("{:02}:{:02}", self.hour, self.minute)
     }
-
-    /// "jeudi 3 décembre"
-    pub fn french_date(&self) -> String {
-        const DAYS: [&str; 7] = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
-        const MONTHS: [&str; 12] = [
-            "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre",
-            "octobre", "novembre", "décembre",
-        ];
-        format!(
-            "{} {} {}",
-            DAYS[(self.weekday % 7) as usize],
-            self.day,
-            MONTHS[(self.month.clamp(1, 12) - 1) as usize]
-        )
-    }
 }
 
 #[cfg(test)]
@@ -67,7 +52,6 @@ mod tests {
     fn formats() {
         let t = LocalTime { hour: 9, minute: 5, weekday: 4, day: 3, month: 12 };
         assert_eq!(t.hhmm(), "09:05");
-        assert_eq!(t.french_date(), "jeudi 3 décembre");
     }
 
     #[test]

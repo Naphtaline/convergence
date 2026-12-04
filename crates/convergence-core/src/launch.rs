@@ -32,7 +32,9 @@ const COMMON_FLAGS: &[&str] = &[
     "--noerrdialogs",
     "--disable-session-crashed-bubble",
     "--hide-crash-restore-bubble",
-    "--disable-features=Translate,MediaRouter",
+    // DisableLoadExtensionCommandLineSwitch: keep `--load-extension` working
+    // (newer builds turn it off by default).
+    "--disable-features=Translate,MediaRouter,DisableLoadExtensionCommandLineSwitch",
     // No keyring pop-up on a TV.
     "--password-store=basic",
     // Videos may start from a controller press.
@@ -55,6 +57,8 @@ pub struct BrowserSettings {
     pub executable: PathBuf,
     /// Parent of the per-app profile directories.
     pub profiles_dir: PathBuf,
+    /// Where relative `extensions = [...]` entries are looked up.
+    pub extensions_dir: PathBuf,
     /// Extra flags for every Chromium window (e.g. hardware video decode).
     pub extra_args: Vec<String>,
 }
@@ -63,16 +67,18 @@ pub struct BrowserSettings {
 pub enum LaunchError {
     NoBrowser,
     EmptyCommand,
+    /// The tile is handled by the launcher itself (settings).
+    NotAProgram,
 }
 
 impl fmt::Display for LaunchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LaunchError::NoBrowser => write!(
-                f,
-                "aucun navigateur Chromium trouvé (installe chromium ou renseigne `browser` dans la config)"
-            ),
-            LaunchError::EmptyCommand => write!(f, "commande vide"),
+            LaunchError::NoBrowser => {
+                write!(f, "no Chromium browser found (install chromium or set `browser` in the config)")
+            }
+            LaunchError::EmptyCommand => write!(f, "empty command"),
+            LaunchError::NotAProgram => write!(f, "this tile does not open a program"),
         }
     }
 }
@@ -96,6 +102,7 @@ pub fn build(app: &AppEntry, browser: Option<&BrowserSettings>) -> Result<Launch
             if let Some(ua) = user_agent {
                 args.push(format!("--user-agent={ua}"));
             }
+            args.extend(load_extensions(app, b));
             args.extend(b.extra_args.iter().cloned());
             args.extend(app.extra_args.iter().cloned());
             args.push(format!("--app={url}"));
@@ -106,6 +113,7 @@ pub fn build(app: &AppEntry, browser: Option<&BrowserSettings>) -> Result<Launch
                 prepare_dir: Some(profile),
             })
         }
+        AppKind::Settings => Err(LaunchError::NotAProgram),
         AppKind::Browser { url } => {
             let b = browser.ok_or(LaunchError::NoBrowser)?;
             let profile = b.profiles_dir.join(&app.id);
@@ -113,6 +121,7 @@ pub fn build(app: &AppEntry, browser: Option<&BrowserSettings>) -> Result<Launch
             args.push("--start-maximized".into());
             // Bigger UI for 10-foot viewing.
             args.push("--force-device-scale-factor=1.5".into());
+            args.extend(load_extensions(app, b));
             args.extend(b.extra_args.iter().cloned());
             args.extend(app.extra_args.iter().cloned());
             if let Some(u) = url {
@@ -172,6 +181,44 @@ fn is_executable(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// `--load-extension=a,b` for the app's unpacked extensions, if any.
+///
+/// Browser tiles load **every** extension installed in the extensions dir
+/// (that is what the settings screen manages), plus any listed on the tile;
+/// web apps only load the ones they list.
+fn load_extensions(app: &AppEntry, b: &BrowserSettings) -> Option<String> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if matches!(app.kind, AppKind::Browser { .. }) {
+        let mut all: Vec<PathBuf> = std::fs::read_dir(&b.extensions_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .map(|e| e.path())
+            .filter(|p| p.join("manifest.json").is_file())
+            .collect();
+        all.sort();
+        dirs.extend(all);
+    }
+    for e in &app.extensions {
+        let p = match e.strip_prefix("~/") {
+            Some(rest) => env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(rest),
+            None => b.extensions_dir.join(e), // `join` keeps absolute paths as they are
+        };
+        // A missing folder would make Chromium show an error dialog.
+        if !p.join("manifest.json").is_file() {
+            eprintln!("convergence: extension not found: {}", p.display());
+        } else if !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    }
+    if dirs.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = dirs.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    Some(format!("--load-extension={}", list.join(",")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +228,7 @@ mod tests {
         BrowserSettings {
             executable: "/usr/bin/chromium".into(),
             profiles_dir: "/home/tv/.local/share/convergence/profiles".into(),
+            extensions_dir: "/home/tv/.local/share/convergence/extensions".into(),
             extra_args: vec!["--enable-features=VaapiVideoDecoder".into()],
         }
     }
@@ -224,6 +272,40 @@ mod tests {
         let s = build(&a, Some(&settings())).unwrap();
         assert!(!s.args.contains(&"--kiosk".to_string()));
         assert_eq!(s.args.last().unwrap(), "https://duckduckgo.com");
+    }
+
+    #[test]
+    fn extensions_are_loaded_unpacked() {
+        let root = std::env::temp_dir().join(format!("convergence-ext-test-{}", std::process::id()));
+        for d in ["dir/ublock", "abs"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+            std::fs::write(root.join(d).join("manifest.json"), "{}").unwrap();
+        }
+        let mut b = settings();
+        b.extensions_dir = root.join("dir");
+        let abs = root.join("abs").to_string_lossy().into_owned();
+        std::fs::create_dir_all(root.join("dir/other")).unwrap();
+        std::fs::write(root.join("dir/other/manifest.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.join("dir/.staging-x")).unwrap();
+        std::fs::write(root.join("dir/.staging-x/manifest.json"), "{}").unwrap();
+        let (ublock, other) = (root.join("dir/ublock"), root.join("dir/other"));
+
+        // Browser: everything installed, plus listed extras, no duplicates.
+        let a = app("browser", |r| r.extensions = vec!["ublock".into(), abs.clone(), "missing".into()]);
+        let s = build(&a, Some(&b)).unwrap();
+        let want = format!("--load-extension={},{},{abs}", other.display(), ublock.display());
+        assert!(s.args.contains(&want), "{:?}", s.args);
+
+        // Web app: only what it lists.
+        let a = app("webapp", |r| {
+            r.url = Some("https://example.org".into());
+            r.extensions = vec!["ublock".into()];
+        });
+        let s = build(&a, Some(&b)).unwrap();
+        assert!(s.args.contains(&format!("--load-extension={}", ublock.display())), "{:?}", s.args);
+        std::fs::remove_dir_all(&root).unwrap();
+        let a = app("browser", |_| {});
+        assert!(!build(&a, Some(&settings())).unwrap().args.iter().any(|x| x.starts_with("--load-extension")));
     }
 
     #[test]

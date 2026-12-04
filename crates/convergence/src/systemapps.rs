@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -275,8 +275,42 @@ pub fn is_builtin_program(app: &SystemApp, key: &str) -> bool {
 /// config.toml tiles minus those of a built-in app that isn't installed
 /// (the default Kodi tile, say): Settings › System apps offers to install
 /// it instead, and the tile comes back once it is.
+///
+/// A tile naming the program (`kodi`) of a built-in app installed only as a
+/// Flatpak runs the Flatpak instead (`flatpak run tv.kodi.Kodi`): there is
+/// no `kodi` command then.
 pub fn without_missing(config_apps: &[AppEntry]) -> Vec<AppEntry> {
-    config_apps.iter().filter(|a| !is_missing_builtin(a)).cloned().collect()
+    let path = path_var();
+    config_apps
+        .iter()
+        .filter(|a| !is_missing_builtin(a))
+        .cloned()
+        .map(|mut a| {
+            if let AppKind::Native { command } = &mut a.kind {
+                if let Some(fixed) = flatpak_command(command, path.as_deref(), flatpak_installed) {
+                    *command = fixed;
+                }
+            }
+            a
+        })
+        .collect()
+}
+
+/// `command` run through the Flatpak of its built-in app, when it names
+/// the app's program by name, that program isn't in `path`, and the
+/// Flatpak is installed (`installed`).
+fn flatpak_command(command: &[String], path: Option<&OsStr>, installed: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+    let (first, rest) = command.split_first()?;
+    if first.contains('/') {
+        return None; // a path written in full: left as is
+    }
+    let sys = CATALOGUE.iter().find(|c| c.programs.contains(&first.as_str()))?;
+    if find_in_path(first, path).is_some() || !installed(sys.flatpak) {
+        return None;
+    }
+    let mut cmd = vec!["flatpak".to_string(), "run".to_string(), sys.flatpak.to_string()];
+    cmd.extend(rest.iter().cloned());
+    Some(cmd)
 }
 
 fn is_missing_builtin(app: &AppEntry) -> bool {
@@ -786,6 +820,21 @@ mod tests {
             "@@u",
             "@@"
         ]);
+    }
+
+    #[test]
+    fn flatpak_only_runs_the_flatpak() {
+        let c = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let empty = std::env::temp_dir().join(format!("conv-nopath-{}", std::process::id()));
+        let path = Some(empty.as_os_str());
+        let kodi_flatpak = |id: &str| id == "tv.kodi.Kodi";
+        assert_eq!(
+            flatpak_command(&c(&["kodi", "--standalone"]), path, kodi_flatpak),
+            Some(c(&["flatpak", "run", "tv.kodi.Kodi", "--standalone"]))
+        );
+        assert_eq!(flatpak_command(&c(&["kodi"]), path, |_| false), None, "no Flatpak either: left as is");
+        assert_eq!(flatpak_command(&c(&["/opt/kodi/kodi"]), path, kodi_flatpak), None, "full path");
+        assert_eq!(flatpak_command(&c(&["vlc"]), path, kodi_flatpak), None, "not a built-in app");
     }
 
     #[test]

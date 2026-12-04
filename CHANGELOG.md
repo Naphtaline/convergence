@@ -9,6 +9,9 @@
   in the video rows. It works with any `config.toml`: every web app tile
   that opens youtube.com loads it, with nothing to install or configure.
   SponsorBlock stays useful for sponsor segments inside videos.
+- **Kodi installed as a Flatpak** now opens from a `config.toml` tile that
+  runs `kodi` (it said "kodi not found"): with no `kodi` command, the tile
+  runs `flatpak run tv.kodi.Kodi`. The same goes for Steam.
 
 ## 1.0.1
 

@@ -104,7 +104,7 @@ control a running shell.
 
 ## Settings
 
-The **Settings** tile has five pages:
+The **Settings** tile has five pages and a terminal:
 
 - **Display**: tiles as a row or a grid.
 - **Language**: switch at once, or *Add a language…* (~30 more, translated by DeepL).
@@ -115,6 +115,8 @@ The **Settings** tile has five pages:
   **A** removes an added site or hides a built-in one.
 - **Browser extensions**: search the Chrome Web Store, paste a store link or a
   GitHub `owner/repo`, and install updates.
+- **Terminal**: opens a terminal (`$TERMINAL`, else the system default), in
+  case something needs fixing by hand. Guide closes it like any app.
 
 Choices are saved in `~/.config/convergence/preferences.toml` and
 `webapps.toml`. Convergence never rewrites `config.toml`.
@@ -193,6 +195,7 @@ crates/
     config.rs         config.toml        prefs.rs     preferences.toml
     webapps.rs        added tiles        siteicon.rs  site icons and colours
     systemapps.rs     Steam, programs from the applications menu
+    terminal.rs       Settings › Terminal
     extensions.rs     extension install and updates
     i18n.rs           translations       translate.rs DeepL
     gamepad.rs, hotkey.rs, wmclose.rs, state.rs

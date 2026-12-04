@@ -199,6 +199,11 @@ no_password_dialog = "no password dialog available (install it from a desktop se
 added_detail = "{command} · added here"
 already_toast = "“{name}” is already on the home screen."
 
+[terminal]
+title = "Terminal"
+detail = "Command line, for fixing things by hand · {program}"
+none = "No terminal found: install one (xterm, for example)"
+
 [system_add]
 title = "Add a system app"
 subtitle = "Type to filter the installed programs, or type a command"

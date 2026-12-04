@@ -189,6 +189,11 @@ no_password_dialog = "no hay ventana de contraseña disponible (instálalo desde
 added_detail = "{command} · añadida aquí"
 already_toast = "«{name}» ya está en el inicio."
 
+[terminal]
+title = "Terminal"
+detail = "Línea de comandos, para arreglar cosas a mano · {program}"
+none = "No se encontró ningún terminal: instala uno (xterm, por ejemplo)"
+
 [system_add]
 title = "Añadir una app del sistema"
 subtitle = "Escribe para filtrar los programas instalados, o escribe un comando"

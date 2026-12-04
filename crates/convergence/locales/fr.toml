@@ -190,6 +190,11 @@ no_password_dialog = "aucune fenêtre de mot de passe disponible (installe-le de
 added_detail = "{command} · ajoutée ici"
 already_toast = "« {name} » est déjà sur l'accueil."
 
+[terminal]
+title = "Terminal"
+detail = "Ligne de commande, pour réparer à la main · {program}"
+none = "Aucun terminal trouvé : installes-en un (xterm, par exemple)"
+
 [system_add]
 title = "Ajouter une application système"
 subtitle = "Tape pour filtrer les programmes installés, ou tape une commande"

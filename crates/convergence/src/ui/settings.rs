@@ -107,7 +107,7 @@ enum Page {
     AddSystem = 9,
 }
 
-/// Menu entries, in order.
+/// Menu entries, in order. The terminal comes after them (not a page).
 const MENU: [Page; 5] = [Page::Display, Page::Language, Page::SystemApps, Page::WebApps, Page::Extensions];
 
 /// State of the name search on the add page.
@@ -209,6 +209,8 @@ pub struct SettingsPage {
     quiet_icons: Vec<String>,
     /// A worker result that changes the launcher (see [`take_outcome`]).
     outcome: Option<Outcome>,
+    /// Command of Settings › Terminal (looked up when Settings opens).
+    terminal: Option<Vec<String>>,
 }
 
 /// What the launcher should do after a settings action.
@@ -223,6 +225,8 @@ pub enum Outcome {
     AddLanguage(String),
     /// The added web apps changed: save them and rebuild the home tiles.
     WebApps(Saved, String),
+    /// Open this app (not a home tile): the terminal.
+    Launch(AppEntry),
 }
 
 impl SettingsPage {
@@ -294,6 +298,7 @@ impl SettingsPage {
             fetching_icons: Vec::new(),
             quiet_icons: Vec::new(),
             outcome: None,
+            terminal: crate::terminal::command(),
         }
     }
 
@@ -441,7 +446,7 @@ impl SettingsPage {
 
     fn len(&self) -> usize {
         match self.page {
-            Page::Menu => MENU.len(),
+            Page::Menu => MENU.len() + 1,
             Page::Display => 2,
             // The languages, then "Add a language…".
             Page::Language => crate::i18n::available().len() + 1,
@@ -575,8 +580,12 @@ impl SettingsPage {
 
     fn activate(&mut self, idx: usize, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Outcome {
         match self.page {
+            Page::Menu if idx >= MENU.len() => match self.terminal.clone().and_then(crate::terminal::entry) {
+                Some(app) => Outcome::Launch(app),
+                None => Outcome::Toast(tr!("terminal.none"), true),
+            },
             Page::Menu => {
-                self.go(MENU[idx.min(MENU.len() - 1)]);
+                self.go(MENU[idx]);
                 Outcome::Stay
             }
             Page::Language => match crate::i18n::available().into_iter().nth(idx) {
@@ -1112,6 +1121,13 @@ impl SettingsPage {
                             item
                         }
                     })
+                    .chain(std::iter::once(Item::button(
+                        &tr!("terminal.title"),
+                        &match &self.terminal {
+                            Some(cmd) => tr!("terminal.detail", program = crate::terminal::name(cmd)),
+                            None => tr!("terminal.none"),
+                        },
+                    )))
                     .collect()
             }
             Page::WebApps => {
@@ -1769,6 +1785,22 @@ mod tests {
         assert_eq!(p.page, Page::Extensions);
         p.action(UiAction::Back, &tx, &ctx);
         assert!(matches!(p.action(UiAction::Back, &tx, &ctx), Outcome::Close));
+
+        // Last entry: the terminal, opened as an app (not a page).
+        assert_eq!(p.len(), MENU.len() + 1);
+        p.terminal = Some(vec!["/usr/bin/xterm".into(), "-maximized".into()]);
+        assert_eq!(p.items(0).last().unwrap().detail, "Command line, for fixing things by hand · xterm");
+        p.set_focus(MENU.len());
+        match p.action(UiAction::Activate, &tx, &ctx) {
+            Outcome::Launch(app) => {
+                assert_eq!((app.id.as_str(), app.subtitle.as_str()), ("terminal", "xterm"));
+                assert!(matches!(&app.kind, AppKind::Native { command } if command == &["/usr/bin/xterm", "-maximized"]));
+            }
+            _ => panic!("the terminal entry launches it"),
+        }
+        assert_eq!(p.page, Page::Menu);
+        p.terminal = None;
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Toast(_, true)), "none installed");
         fs::remove_dir_all(dir).unwrap();
     }
 

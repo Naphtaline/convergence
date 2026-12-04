@@ -19,6 +19,7 @@ mod siteicon;
 mod hotkey;
 mod state;
 mod systemapps;
+mod terminal;
 mod translate;
 mod ui;
 mod webapps;

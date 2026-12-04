@@ -121,7 +121,10 @@ pub struct LauncherApp {
     rx: Receiver<UiEvent>,
     carousel: Carousel,
     scroll: f32,
+    /// Index in `apps` of the app in front, or [`EXTRA`].
     running: Option<usize>,
+    /// The app in front when it isn't a home tile (Settings › Terminal).
+    extra: Option<AppEntry>,
     launched_at: Option<Instant>,
     /// Background check for extension updates: a few seconds after start
     /// (the network may still be coming up at boot), retried if offline.
@@ -157,6 +160,9 @@ struct Following {
 /// How long a handed-over app may take to show its window.
 const HANDOFF_WAIT: Duration = Duration::from_secs(30);
 
+/// `running` index of [`LauncherApp::extra`].
+const EXTRA: usize = usize::MAX;
+
 impl LauncherApp {
     pub fn new(
         labels: Labels,
@@ -191,6 +197,7 @@ impl LauncherApp {
             carousel,
             scroll: 0.0,
             running: None,
+            extra: None,
             launched_at: None,
             next_update_check: Some(Instant::now() + UPDATE_CHECK_DELAY),
             images: Default::default(),
@@ -282,6 +289,7 @@ impl LauncherApp {
                     Err(e) => self.notify(tr!("language.add_failed", name = name, error = e), true),
                 }
             }
+            Outcome::Launch(app) => self.launch_extra(ctx, app),
             Outcome::WebApps(list, msg) => {
                 self.webapps.saved = list;
                 match crate::webapps::save(&self.webapps.path, &self.webapps.saved) {
@@ -418,8 +426,23 @@ impl LauncherApp {
         ctx.request_repaint();
     }
 
+    /// A home tile, or [`EXTRA`].
+    fn app_at(&self, index: usize) -> Option<&AppEntry> {
+        if index == EXTRA {
+            self.extra.as_ref()
+        } else {
+            self.apps.get(index)
+        }
+    }
+
+    /// Open an app that isn't a home tile (Settings › Terminal).
+    fn launch_extra(&mut self, ctx: &egui::Context, app: AppEntry) {
+        self.extra = Some(app);
+        self.launch(ctx, EXTRA);
+    }
+
     fn launch(&mut self, ctx: &egui::Context, index: usize) {
-        let Some(app) = self.apps.get(index) else { return };
+        let Some(app) = self.app_at(index) else { return };
         if app.kind == AppKind::Settings {
             self.open_settings(ctx, index);
             return;
@@ -441,11 +464,13 @@ impl LauncherApp {
         match result {
             Ok(()) => {
                 self.settings_open = false;
-                self.carousel.set(index);
+                if index != EXTRA {
+                    self.carousel.set(index);
+                }
                 self.running = Some(index);
                 self.launched_at = Some(Instant::now());
                 self.shared.set_mode(mode);
-                let app = &self.apps[index];
+                let Some(app) = self.app_at(index) else { return };
                 *self.shared.stop_command.lock().unwrap() = crate::systemapps::stop_command(app);
                 self.following = crate::systemapps::handoff_window(app).map(|title| Following {
                     title,
@@ -564,7 +589,7 @@ impl LauncherApp {
             // instance already running (Steam): stay "in the app" (pad left
             // to it) while its window is open.
             let quick = !r.requested && r.code == Some(0) && r.ran_for < Duration::from_secs(4);
-            let handoff = self.apps.get(r.app_index).and_then(crate::systemapps::handoff_window).filter(|_| quick);
+            let handoff = self.app_at(r.app_index).and_then(crate::systemapps::handoff_window).filter(|_| quick);
             if let Some(title) = handoff {
                 let now = Instant::now();
                 self.following =
@@ -585,7 +610,7 @@ impl LauncherApp {
     /// -shutdown`), else close its window like its ✕.
     fn stop_handed_over(&self) {
         let Some(f) = self.following.as_ref().filter(|f| f.handed_over) else { return };
-        let Some(app) = self.running.and_then(|i| self.apps.get(i)) else { return };
+        let Some(app) = self.running.and_then(|i| self.app_at(i)) else { return };
         // Sent to no instance, a stop command could start one.
         if !crate::systemapps::is_running(app) {
             return;
@@ -912,7 +937,7 @@ impl LauncherApp {
     }
 
     fn overlay(&self, ui: &egui::Ui, p: &Painter, g: &Grid, screen: Rect, index: usize) -> bool {
-        let app = &self.apps[index];
+        let Some(app) = self.app_at(index) else { return false };
         p.rect_filled(screen, Rounding::ZERO, Color32::from_black_alpha(190));
         let card = g.r(300.0, 196.0, 680.0, 300.0);
         p.rect(card, Rounding::same(g.s(28.0)), Color32::from_rgb(0x10, 0x1c, 0x2c), Stroke::new(g.s(1.0), theme::LINE));

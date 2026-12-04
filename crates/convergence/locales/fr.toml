@@ -306,6 +306,11 @@ invalid = "« {link} » n'est pas un lien valide."
 duplicate = "Ce site a déjà sa tuile : « {name} »."
 no_name = "Impossible de deviner un nom : écris-le devant le lien."
 
+[volume]
+level = "Volume {n} %"
+muted = "Son coupé"
+no_mixer = "Aucun réglage du volume trouvé (installe wireplumber, pulseaudio-utils ou alsa-utils)"
+
 [spotify]
 title = "Spotify Connect"
 subtitle = "Écouter de la musique sur la TV depuis l'appli Spotify d'un téléphone"

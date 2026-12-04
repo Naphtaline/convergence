@@ -109,6 +109,8 @@ pub enum UiEvent {
     /// Escape / Guide in an app: ask whether to quit it (see [`Shared::ask_quit`]).
     AskQuit { pad: bool },
     Ipc(Command),
+    /// A short message for the toast (the volume after a volume key).
+    Notice(String),
     PadConnected(String),
     PadDisconnected,
     BridgeUnavailable(String),

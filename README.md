@@ -171,7 +171,9 @@ to the app** (Guide or B again, Esc again). The app keeps running,
 untouched, until you confirm.
 
 On a keyboard: arrows, Enter and Esc; in an app, Esc asks to quit it (the app
-never sees that key). From a script: `convergence home` (quits at once),
+never sees that key). The volume keys work everywhere. At home, the play /
+pause, next and previous keys drive Spotify Connect; in an app, they go to
+the app. From a script: `convergence home` (quits at once),
 `convergence launch <id>`.
 
 ## Configuration

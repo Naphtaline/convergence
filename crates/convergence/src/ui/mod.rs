@@ -656,6 +656,7 @@ impl LauncherApp {
                     }
                 }
                 UiEvent::AskQuit { pad } => self.ask_quit(ctx, pad),
+                UiEvent::Notice(text) => self.notify(text, false),
                 UiEvent::Ipc(cmd) => match cmd {
                     Command::Show => {
                         ctx.send_viewport_cmd(ViewportCommand::Focus);

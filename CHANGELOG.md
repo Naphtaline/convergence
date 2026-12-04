@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Multimedia keys of the keyboard.** The Convergence session has no
+  desktop environment, so nothing handled them. The volume keys (up,
+  down, mute) now change the volume everywhere, up to 100 %, through
+  PipeWire, PulseAudio or ALSA. At home, a toast shows the new volume.
+  At home, play / pause, next, previous and stop drive Spotify Connect
+  (any MPRIS player). In an app they are left to the app, which handles
+  them itself (YouTube, Kodi…).
+
 ## 1.0.3
 
 - **Spotify Connect in the background.** While no app is open, the TV can

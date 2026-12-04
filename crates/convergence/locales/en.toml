@@ -315,6 +315,11 @@ invalid = "“{link}” is not a valid link."
 duplicate = "This site already has a tile: “{name}”."
 no_name = "Can't guess a name: type it before the link."
 
+[volume]
+level = "Volume {n} %"
+muted = "Sound off"
+no_mixer = "No volume control found (install wireplumber, pulseaudio-utils or alsa-utils)"
+
 [spotify]
 title = "Spotify Connect"
 subtitle = "Play music on the TV from the Spotify app of a phone"

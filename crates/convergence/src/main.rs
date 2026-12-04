@@ -21,6 +21,7 @@ mod selfupdate;
 mod siteicon;
 mod spotify;
 mod hotkey;
+mod mediakeys;
 mod state;
 mod systemapps;
 mod terminal;
@@ -187,6 +188,7 @@ fn main() -> ExitCode {
 
             gamepad::spawn(shared.clone(), tx.clone(), cc.egui_ctx.clone());
             hotkey::spawn(shared.clone(), tx.clone(), cc.egui_ctx.clone());
+            mediakeys::spawn(shared.clone(), tx.clone(), cc.egui_ctx.clone());
 
             let (ipc_shared, ipc_tx, ipc_ctx) = (shared.clone(), tx.clone(), cc.egui_ctx.clone());
             if let Err(e) = ipc::serve(socket, move |cmd| {

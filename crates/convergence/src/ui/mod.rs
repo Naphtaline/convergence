@@ -108,12 +108,31 @@ struct Ask {
     since: Instant,
     /// Focus on "Quit" (else on "Back to the app").
     quit: bool,
-    /// The app's picture, dimmed behind the question.
+    /// The app's picture, dimmed behind the question, when it can't be
+    /// followed live ([`LauncherApp::live`]).
     shot: Option<egui::TextureHandle>,
 }
 
 /// Escape held down when the question opens must not answer it at once.
 const ASK_GUARD: Duration = Duration::from_millis(300);
+
+/// Zoom into the tile of the app being opened, or out of the app left.
+struct Transition {
+    /// The app's index (`running` style).
+    index: usize,
+    start: Instant,
+    out: bool,
+    /// The app's last picture, shrunk into its tile (zoom out), when it
+    /// can't be followed live.
+    shot: Option<egui::TextureHandle>,
+}
+
+const ZOOM_IN: f32 = 0.38;
+/// The app is closed once its picture has zoomed out.
+const ZOOM_OUT: f32 = crate::state::CLOSE_DELAY.as_millis() as f32 / 1000.0;
+/// The tile's colours stay over the screen while the app starts, then fade.
+const SPLASH: f32 = 3.0;
+const SPLASH_FADE: f32 = 0.3;
 
 pub struct LauncherApp {
     labels: Labels,
@@ -163,6 +182,17 @@ pub struct LauncherApp {
     restart: bool,
     /// Spotify Connect receiver: runs while on and no app is open.
     spotify: crate::spotify::Receiver,
+    /// The app left, still being closed in the background: no app opens
+    /// until it is gone (a browser closing would take the next one in).
+    closing: Option<usize>,
+    transition: Option<Transition>,
+    /// Where the transition's tile was drawn last.
+    transition_tile: Option<Rect>,
+    /// The app's window, followed live while the launcher is over it
+    /// ("Quit?", zoom out).
+    live: Option<crate::livecap::LiveCapture>,
+    /// Process group of the app in front, to find its window.
+    app_pgid: Option<i32>,
 }
 
 /// See [`LauncherApp::following`].
@@ -236,6 +266,11 @@ impl LauncherApp {
             pad_name: None,
             bridge_error: None,
             following: None,
+            closing: None,
+            transition: None,
+            transition_tile: None,
+            live: None,
+            app_pgid: None,
         }
     }
 
@@ -549,6 +584,10 @@ impl LauncherApp {
             self.open_settings(ctx, index);
             return;
         }
+        if let Some(name) = self.closing.and_then(|i| self.app_at(i)).map(|a| a.name.clone()) {
+            self.notify(tr!("launch.wait", name = name), false);
+            return;
+        }
         let spec = match launch::build(app, self.browser.as_ref()) {
             Ok(s) => s,
             Err(e) => {
@@ -571,6 +610,9 @@ impl LauncherApp {
                 }
                 self.running = Some(index);
                 self.launched_at = Some(Instant::now());
+                self.transition = Some(Transition { index, start: Instant::now(), out: false, shot: None });
+                self.live = None;
+                self.app_pgid = self.shared.supervisor.lock().unwrap().pgid();
                 self.shared.set_mode(mode);
                 let Some(app) = self.app_at(index) else { return };
                 *self.shared.stop_command.lock().unwrap() = crate::systemapps::stop_command(app);
@@ -595,10 +637,12 @@ impl LauncherApp {
     }
 
     /// Close the foreground app and come back.
+    /// Home is back at once; the app closes in the background.
     fn home(&mut self, ctx: &egui::Context) {
+        let shot = self.ask.take().and_then(|a| a.shot);
         self.shared.go_home();
         self.stop_handed_over();
-        self.returned(ctx);
+        self.returned(ctx, shot);
     }
 
     /// Escape / Guide in an app: show "Quit it?" over it (the app runs on).
@@ -609,8 +653,14 @@ impl LauncherApp {
             }
             return;
         }
-        // The picture first, while the app is still in front.
-        let shot = crate::wmclose::screenshot().map(|img| ctx.load_texture("ask-shot", img, egui::TextureOptions::LINEAR));
+        // Followed while the app is still in front (what is covered before
+        // isn't kept); else a still picture.
+        self.live = self.follow_app(ctx);
+        let shot = if self.live.is_some() {
+            None
+        } else {
+            crate::wmclose::screenshot().map(|img| ctx.load_texture("ask-shot", img, egui::TextureOptions::LINEAR))
+        };
         self.ask = Some(Ask { since: Instant::now(), quit: true, shot });
         self.input = if pad { InputKind::Pad } else { InputKind::Keyboard };
         crate::wmclose::raise_own();
@@ -618,17 +668,33 @@ impl LauncherApp {
         ctx.request_repaint();
     }
 
+    /// The app's window, followed live.
+    fn follow_app(&self, ctx: &egui::Context) -> Option<crate::livecap::LiveCapture> {
+        let title = self.following.as_ref().map(|f| f.title);
+        crate::livecap::LiveCapture::start(self.app_pgid, title, ctx)
+    }
+
     /// "Back to the app": the app in front again, as it was.
     fn resume(&mut self) {
         self.ask = None;
+        self.live = None;
         self.shared.resume();
         let pgid = self.shared.supervisor.lock().unwrap().pgid();
         crate::wmclose::activate_app(pgid, self.following.as_ref().map(|f| f.title));
     }
 
-    fn returned(&mut self, ctx: &egui::Context) {
+    /// Back home (`shot`: the app's last picture, for the zoom out).
+    fn returned(&mut self, ctx: &egui::Context, shot: Option<egui::TextureHandle>) {
         self.ask = None;
         *self.shared.asking.lock().unwrap() = None;
+        if let Some(index) = self.running {
+            self.transition = Some(Transition { index, start: Instant::now(), out: true, shot });
+            if self.shared.supervisor.lock().unwrap().is_closing() {
+                self.closing = Some(index);
+            }
+            // The app's window may stay up while it closes: home goes over it.
+            crate::wmclose::raise_own();
+        }
         self.running = None;
         self.launched_at = None;
         self.following = None;
@@ -647,8 +713,12 @@ impl LauncherApp {
                 UiEvent::Home => {
                     self.input = InputKind::Pad;
                     if self.running.is_some() {
+                        // Still in front, closed after the zoom out: followed meanwhile.
+                        if self.live.is_none() {
+                            self.live = self.follow_app(ctx);
+                        }
                         self.stop_handed_over();
-                        self.returned(ctx);
+                        self.returned(ctx, None);
                     } else if self.settings_open {
                         self.settings_open = false;
                     } else {
@@ -661,7 +731,7 @@ impl LauncherApp {
                     Command::Show => {
                         ctx.send_viewport_cmd(ViewportCommand::Focus);
                     }
-                    Command::Home => self.returned(ctx),
+                    Command::Home => self.returned(ctx, None),
                     Command::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
                     Command::Launch(id) => match self.apps.iter().position(|a| a.id == id) {
                         Some(i) => self.launch(ctx, i),
@@ -731,7 +801,7 @@ impl LauncherApp {
             if !r.requested && r.ran_for < Duration::from_secs(4) && r.code.unwrap_or(0) != 0 {
                 self.notify(tr!("launch.exited", name = r.name, code = r.code.unwrap_or(-1)), true);
             }
-            self.returned(ctx);
+            self.returned(ctx, None);
         }
         self.follow_window(ctx);
     }
@@ -825,8 +895,9 @@ impl LauncherApp {
         let painter = ui.painter().clone();
         let g = Grid::fit(screen);
 
+        let live = self.live.as_mut().and_then(|l| l.texture(&ctx));
         if self.ask.is_some() {
-            self.draw_ask(ui, &painter, &g, screen);
+            self.draw_ask(ui, &painter, &g, screen, live.as_ref());
             return;
         }
         background(&painter, screen);
@@ -886,7 +957,17 @@ impl LauncherApp {
             }
             let focused = i == self.carousel.focus;
             let t = ctx.animate_bool_with_time(egui::Id::new(("focus", i)), focused, 0.14);
-            self.tile(&tiles_painter, &self.apps[i], rect, t, self.running == Some(i));
+            if self.transition.as_ref().is_some_and(|z| z.index == i) {
+                self.transition_tile = Some(rect);
+            }
+            let state = if self.running == Some(i) {
+                Some(tr!("home.running"))
+            } else if self.closing == Some(i) {
+                Some(tr!("home.closing"))
+            } else {
+                None
+            };
+            self.tile(&tiles_painter, &self.apps[i], rect, t, state.as_deref());
         }
         if let Some(i) = clicked {
             self.input = InputKind::Mouse;
@@ -896,16 +977,102 @@ impl LauncherApp {
         }
 
         self.footer(&painter, &g);
-        self.draw_toast(&painter, &g);
+        let zoom = self.zoom_progress();
         if let Some(i) = self.running {
-            if self.overlay(ui, &painter, &g, screen, i) {
+            // Under the splash until it fades.
+            if zoom.map_or(true, |(_, alpha)| alpha < 1.0) && self.overlay(ui, &painter, &g, screen, i) {
                 self.input = InputKind::Mouse;
                 self.home(&ctx);
             }
         }
+        if let Some((t, alpha)) = zoom {
+            self.draw_zoom(&painter, &g, screen, t, alpha, live.as_ref());
+            ctx.request_repaint();
+        }
+        self.draw_toast(&painter, &g);
 
         let cursor = if self.input == InputKind::Mouse { CursorIcon::Default } else { CursorIcon::None };
         ctx.output_mut(|o| o.cursor_icon = cursor);
+    }
+
+    /// The transition now: how far the tile has grown to the screen (0–1)
+    /// and how opaque it is. Ends it once over.
+    fn zoom_progress(&mut self) -> Option<(f32, f32)> {
+        let z = self.transition.as_ref()?;
+        let x = z.start.elapsed().as_secs_f32();
+        let state = if z.out {
+            (x < ZOOM_OUT).then(|| (1.0 - ease_in_out(x / ZOOM_OUT), 1.0))
+        } else if self.running == Some(z.index) {
+            // Grown, then over the screen while the app starts (its window
+            // comes on top of it), then fading to the "open" card.
+            let fade = (x - ZOOM_IN.max(SPLASH)) / SPLASH_FADE;
+            (fade < 1.0).then(|| (ease_out((x / ZOOM_IN).min(1.0)), 1.0 - fade.clamp(0.0, 1.0)))
+        } else {
+            None
+        };
+        if state.is_none() {
+            self.transition = None;
+            self.transition_tile = None;
+            if self.ask.is_none() {
+                self.live = None;
+            }
+        }
+        state
+    }
+
+    /// The tile of the transition's app, grown by `t` towards the whole screen.
+    /// `live`: the app's picture as it plays (zoom out).
+    fn draw_zoom(&self, p: &Painter, g: &Grid, screen: Rect, t: f32, alpha: f32, live: Option<&egui::TextureHandle>) {
+        let Some(z) = &self.transition else { return };
+        let Some(app) = self.app_at(z.index) else { return };
+        // Landing (zoom out): the real tile shows through.
+        let alpha = if z.out { alpha * smoothstep(t / 0.2) } else { alpha };
+        // Its tile, else (not a home tile, scrolled away) one in the middle.
+        let from = self.transition_tile.unwrap_or_else(|| g.r(640.0 - TILE_W / 2.0, ROW_Y, TILE_W, TILE_H));
+        let k0 = from.width() / TILE_W;
+        p.rect_filled(screen, Rounding::ZERO, Color32::from_black_alpha((150.0 * t * alpha) as u8));
+        let rect = Rect::from_min_max(from.min.lerp(screen.min, t), from.max.lerp(screen.max, t));
+        let pal = theme::tile_palette(app.accent);
+        let fill = theme::lerp(theme::FOCUS_FILL, pal.fill, t).gamma_multiply(alpha);
+        let stroke = Stroke::new(k0 * 4.0 * (1.0 - t), theme::FOCUS.gamma_multiply(alpha * (1.0 - t)));
+        p.rect(rect, Rounding::same(24.0 * k0 * (1.0 - t)), fill, stroke);
+        // Zoom out: the app's picture, fading into the tile as it shrinks.
+        let picture = if z.out { live.or(z.shot.as_ref()) } else { None };
+        let shown = match picture {
+            Some(tex) => {
+                // Seen playing most of the way; into the tile at the end.
+                let a = smoothstep((t - 0.08) / 0.35) * alpha;
+                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                p.image(tex.id(), rect, uv, Color32::WHITE.gamma_multiply(a));
+                a
+            }
+            None => 0.0,
+        };
+        let a = alpha * (1.0 - shown);
+        if a <= 0.01 {
+            return;
+        }
+        // The icon, from its place in the tile to the middle of the screen.
+        let k = k0 + (g.k * 2.2 - k0) * t;
+        let center = (from.min + vec2(52.0, 55.0) * k0).lerp(screen.center() - vec2(0.0, g.s(50.0)), t);
+        let local = theme::local(center - vec2(52.0, 55.0) * k, k);
+        let picture = app.image.as_deref().filter(|_| !icons::is_logo(app.icon)).and_then(|path| self.image(p.ctx(), path));
+        match picture {
+            Some(tex) => {
+                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                p.image(tex.id(), local.r(27.0, 30.0, 50.0, 50.0), uv, Color32::WHITE.gamma_multiply(a));
+            }
+            None => icons::draw(p, &local, app.icon, pal.icon.gamma_multiply(a)),
+        }
+        let name_a = smoothstep((t - 0.5) / 0.5) * a;
+        if name_a > 0.01 {
+            let at = center + vec2(0.0, g.s(120.0));
+            text(p, at, &app.name, g.s(44.0), true, theme::TEXT.gamma_multiply(name_a), Align2::CENTER_BOTTOM, 0.0);
+            if !z.out && self.running == Some(z.index) {
+                let time = p.ctx().input(|i| i.time) as f32;
+                spinner(p, at + vec2(0.0, g.s(60.0)), g.s(16.0), time, theme::FOCUS.gamma_multiply(name_a));
+            }
+        }
     }
 
     fn draw_settings(&mut self, ui: &mut egui::Ui, painter: &Painter, g: &Grid) {
@@ -960,7 +1127,8 @@ impl LauncherApp {
         }
     }
 
-    fn tile(&self, p: &Painter, app: &AppEntry, rect: Rect, t: f32, running: bool) {
+    /// `state`: "Running" / "Closing…" in the corner.
+    fn tile(&self, p: &Painter, app: &AppEntry, rect: Rect, t: f32, state: Option<&str>) {
         let pal = theme::tile_palette(app.accent);
         // Focused tiles grow slightly and glow, TV-style.
         let rect = Rect::from_center_size(rect.center(), rect.size() * (1.0 + 0.035 * t));
@@ -999,9 +1167,9 @@ impl LauncherApp {
             let label = tr!("home.updates", n = updates);
             text(p, local.p(TILE_W - 48.0, 48.0), &label, local.s(16.0), false, theme::MUTED, Align2::RIGHT_BOTTOM, 0.0);
         }
-        if running {
+        if let Some(state) = state {
             p.circle_filled(local.p(TILE_W - 32.0, 42.0), local.s(6.0), pal.icon);
-            text(p, local.p(TILE_W - 46.0, 48.0), &tr!("home.running"), local.s(16.0), false, theme::MUTED, Align2::RIGHT_BOTTOM, 0.0);
+            text(p, local.p(TILE_W - 46.0, 48.0), state, local.s(16.0), false, theme::MUTED, Align2::RIGHT_BOTTOM, 0.0);
         }
     }
 
@@ -1079,10 +1247,11 @@ impl LauncherApp {
     }
 
     /// "Quit YouTube?" over the app's dimmed picture: Quit / Back to the app.
-    fn draw_ask(&mut self, ui: &egui::Ui, p: &Painter, g: &Grid, screen: Rect) {
+    /// `live`: the app's picture as it plays.
+    fn draw_ask(&mut self, ui: &egui::Ui, p: &Painter, g: &Grid, screen: Rect, live: Option<&egui::TextureHandle>) {
         let Some(ask) = &self.ask else { return };
         let Some(app) = self.running.and_then(|i| self.app_at(i)) else { return };
-        match &ask.shot {
+        match live.or(ask.shot.as_ref()) {
             Some(tex) => {
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 p.image(tex.id(), screen, uv, Color32::from_gray(255));
@@ -1178,6 +1347,9 @@ impl eframe::App for LauncherApp {
         self.drain_events(ctx);
         self.background_update_check(ctx);
         self.poll_app(ctx);
+        if self.closing.is_some() && self.shared.supervisor.try_lock().is_ok_and(|mut s| !s.is_closing()) {
+            self.closing = None;
+        }
         // Phones can play on the TV only while nothing else is on screen.
         self.spotify.sync(self.prefs.prefs.spotify_connect && self.running.is_none());
         if self.restart && self.running.is_none() {
@@ -1188,7 +1360,13 @@ impl eframe::App for LauncherApp {
         self.keyboard(ctx);
         egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| self.draw(ui));
         // Repaint for the clock / toast / app polling; otherwise egui sleeps.
-        let next = if self.running.is_some() { 400 } else if self.toast.is_some() { 250 } else { 1000 };
+        let next = if self.running.is_some() || self.closing.is_some() {
+            400
+        } else if self.toast.is_some() {
+            250
+        } else {
+            1000
+        };
         ctx.request_repaint_after(Duration::from_millis(next));
     }
 
@@ -1199,6 +1377,8 @@ impl eframe::App for LauncherApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.shared.go_home();
+        // Closed for good before leaving (logins are saved on a clean close).
+        self.shared.supervisor.lock().unwrap().wait_closing();
         self.spotify.shutdown();
         let _ = std::fs::remove_file(convergence_core::paths::socket_path());
     }
@@ -1286,6 +1466,23 @@ fn keycap(p: &Painter, g: &Grid, x: f32, label: &str) -> f32 {
     p.rect(rect, Rounding::same(g.s(8.0)), theme::BTN_A.fill, Stroke::new(g.s(1.0), theme::BTN_A.stroke));
     p.galley(rect.center() - galley.size() / 2.0, galley, theme::BTN_A.text);
     x + w
+}
+
+fn ease_out(x: f32) -> f32 {
+    1.0 - (1.0 - x).powi(3)
+}
+
+fn ease_in_out(x: f32) -> f32 {
+    if x < 0.5 {
+        4.0 * x * x * x
+    } else {
+        1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
+    }
+}
+
+fn smoothstep(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
 }
 
 fn spinner(p: &Painter, center: Pos2, r: f32, t: f32, color: Color32) {

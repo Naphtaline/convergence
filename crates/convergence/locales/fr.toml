@@ -36,6 +36,7 @@ subtitle = "Choisis une appli avec la manette."
 empty = "Aucune appli configurée."
 empty_hint = "Ajoute des blocs [[app]] dans {file}"
 running = "En cours"
+closing = "Fermeture…"
 updates = { one = "Mise à jour", other = "{n} mises à jour" }
 
 [tile]
@@ -81,6 +82,7 @@ disconnected = "Manette déconnectée"
 bridge_unavailable = "La manette ne peut pas piloter cette appli ({error}). Voir README : règle udev uinput."
 
 [launch]
+wait = "{name} se ferme encore, un instant…"
 failed = "Impossible de lancer {name} : {error}"
 not_found = "Impossible de lancer {name} : « {program} » est introuvable"
 exited = "{name} s'est arrêté (code {code})"

@@ -76,7 +76,7 @@ fn close_windows(pgid: i32) -> Result<usize, Box<dyn std::error::Error>> {
 }
 
 /// Process group of `pid`, from `/proc/<pid>/stat` (5th field, after the command name).
-fn process_group(pid: i32) -> Option<i32> {
+pub(crate) fn process_group(pid: i32) -> Option<i32> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let rest = &stat[stat.rfind(')')? + 1..];
     rest.split_whitespace().nth(2)?.parse().ok()
@@ -106,7 +106,7 @@ pub fn close_titled(part: &str) -> bool {
     sent.unwrap_or(0) > 0
 }
 
-type Conn = x11rb::rust_connection::RustConnection;
+pub(crate) type Conn = x11rb::rust_connection::RustConnection;
 
 /// Runs `f` on each window titled `part`; how many there were.
 fn with_titled(
@@ -182,21 +182,53 @@ pub fn screenshot() -> Option<eframe::egui::ColorImage> {
         .ok()?
         .reply()
         .ok()?;
-    let (w, h) = (w as usize, h as usize);
-    let stride = img.data.len() / h.max(1);
-    if stride < w * 4 {
+    half_size(&img.data, w as usize, h as usize)
+}
+
+/// A `w`×`h` BGRX image (X's Z pixmap, 24/32 bits), at half size.
+pub(crate) fn half_size(data: &[u8], w: usize, h: usize) -> Option<eframe::egui::ColorImage> {
+    let stride = data.len() / h.max(1);
+    if stride < w * 4 || w < 2 || h < 2 {
         return None;
     }
     let (hw, hh) = (w / 2, h / 2);
     let mut rgba = Vec::with_capacity(hw * hh * 4);
     for yy in 0..hh {
-        let row = &img.data[yy * 2 * stride..];
+        let row = &data[yy * 2 * stride..];
         for xx in 0..hw {
             let p = &row[xx * 8..xx * 8 + 4];
             rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
         }
     }
     Some(eframe::egui::ColorImage::from_rgba_unmultiplied([hw, hh], &rgba))
+}
+
+/// The app's biggest window on screen: owned by a process of group `pgid`,
+/// else titled `title` (an app that handed over, like Steam).
+pub(crate) fn app_window(conn: &Conn, root: Window, pgid: Option<i32>, title: Option<&str>) -> Option<Window> {
+    use x11rb::protocol::xproto::MapState;
+    let atoms = atoms(conn).ok()?;
+    let me = std::process::id();
+    let mut best = None;
+    let mut best_area = 0u32;
+    for w in top_windows(conn, root, atoms.0).ok()? {
+        let ours = match pid_of(conn, w, atoms.1) {
+            Some(pid) if pid == me => false,
+            Some(pid) if pgid.is_some() && process_group(pid as i32) == pgid => true,
+            _ => title.is_some_and(|t| title_of(conn, w, atoms.2, atoms.3).contains(t)),
+        };
+        if !ours {
+            continue;
+        }
+        let Some(attrs) = conn.get_window_attributes(w).ok().and_then(|c| c.reply().ok()) else { continue };
+        let Some(geo) = conn.get_geometry(w).ok().and_then(|c| c.reply().ok()) else { continue };
+        let area = geo.width as u32 * geo.height as u32;
+        if attrs.map_state == MapState::VIEWABLE && area > best_area {
+            best = Some(w);
+            best_area = area;
+        }
+    }
+    best
 }
 
 /// Bring the launcher in front of the app (to ask the question).

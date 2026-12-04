@@ -7,6 +7,9 @@ use convergence_core::input::{Mode, UiAction};
 use convergence_core::ipc::Command;
 use convergence_core::supervisor::Supervisor;
 
+/// How long the zoom out back home lasts: the app is closed after it.
+pub const CLOSE_DELAY: Duration = Duration::from_millis(450);
+
 pub struct Shared {
     /// What the controller currently drives.
     pub mode: Mutex<Mode>,
@@ -44,8 +47,15 @@ impl Shared {
 
     /// Close the foreground app (if any) and give the pad back to the launcher.
     /// Callable from any thread.
+    /// Home is back at once. The app is closed in the background once its
+    /// picture has zoomed out ([`CLOSE_DELAY`]); its sound fades out meanwhile.
     pub fn go_home(&self) {
-        self.supervisor.lock().unwrap().stop();
+        let mut supervisor = self.supervisor.lock().unwrap();
+        if let Some(pgid) = supervisor.pgid() {
+            crate::audiofade::fade_out(pgid, CLOSE_DELAY);
+        }
+        supervisor.stop_in_background(CLOSE_DELAY);
+        drop(supervisor);
         *self.asking.lock().unwrap() = None;
         self.set_mode(Mode::Launcher);
     }

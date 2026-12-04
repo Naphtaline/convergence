@@ -45,6 +45,7 @@ subtitle = "Pick an app with the controller."
 empty = "No apps configured."
 empty_hint = "Add [[app]] blocks to {file}"
 running = "Running"
+closing = "Closing…"
 updates = { one = "Update", other = "{n} updates" }
 
 [tile]
@@ -90,6 +91,7 @@ disconnected = "Controller disconnected"
 bridge_unavailable = "The controller can't drive this app ({error}). See the README: uinput udev rule."
 
 [launch]
+wait = "{name} is still closing, one moment…"
 failed = "Can't open {name}: {error}"
 not_found = "Can't open {name}: “{program}” not found"
 exited = "{name} stopped (code {code})"

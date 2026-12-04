@@ -9,6 +9,15 @@
   At home, play / pause, next, previous and stop drive Spotify Connect
   (any MPRIS player). In an app they are left to the app, which handles
   them itself (YouTube, Kodi…).
+- **Home comes back at once when you quit an app.** The app closes in the
+  background (a browser may take a few seconds to save its logins); its
+  tile says "Closing…" meanwhile. You can move around the home screen, but
+  no app opens until it is closed.
+- **Animated transitions.** Opening an app zooms into its tile, which fills
+  the screen while the app starts. Quitting zooms out of the app, back into
+  its tile: the app keeps playing as it shrinks, and its sound fades out at
+  the same pace (only the app's sound: the TV's volume doesn't change).
+- **"Quit YouTube?" over the app as it plays**, instead of a still picture.
 
 ## 1.0.3
 

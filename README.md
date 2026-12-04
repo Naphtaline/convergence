@@ -168,7 +168,10 @@ reboot. To go back to GDM: `sudo dpkg-reconfigure lightdm` on Ubuntu,
 
 Over an app, the question has two buttons: **Quit** (A, Enter) and **Back
 to the app** (Guide or B again, Esc again). The app keeps running,
-untouched, until you confirm.
+untouched, until you confirm, and keeps playing behind the question. Quit
+zooms out of the app, still playing, into its tile while its sound fades
+out; home is back at once, the app finishes closing in the background, and
+no other app opens until it is closed.
 
 On a keyboard: arrows, Enter and Esc; in an app, Esc asks to quit it (the app
 never sees that key). The volume keys work everywhere. At home, the play /

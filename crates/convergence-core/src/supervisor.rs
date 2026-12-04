@@ -10,7 +10,8 @@ use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::thread;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::launch::LaunchSpec;
@@ -65,14 +66,16 @@ impl Running {
 
 /// Asks the app in process group `pgid` to close itself (e.g. its windows'
 /// close button). Returns `false` if there was nothing to ask.
-pub type CloseHook = Box<dyn Fn(i32) -> bool + Send>;
+pub type CloseHook = Box<dyn Fn(i32) -> bool + Send + Sync>;
 
 pub struct Supervisor {
     running: Option<Running>,
     pending: Option<ExitReport>,
     grace: Duration,
-    close_hook: Option<CloseHook>,
+    close_hook: Option<Arc<dyn Fn(i32) -> bool + Send + Sync>>,
     close_grace: Duration,
+    /// Apps being closed in the background (see [`Supervisor::stop_in_background`]).
+    closing: Vec<JoinHandle<()>>,
 }
 
 impl Default for Supervisor {
@@ -89,13 +92,14 @@ impl Supervisor {
             grace: Duration::from_millis(2500),
             close_hook: None,
             close_grace: Duration::from_secs(5),
+            closing: Vec::new(),
         }
     }
 
     /// Try a clean close before signals. Browsers in particular must shut
     /// down normally: killed, they lose recent cookies (logins!) and state.
     pub fn with_close_hook(mut self, hook: CloseHook, grace: Duration) -> Self {
-        self.close_hook = Some(hook);
+        self.close_hook = Some(Arc::from(hook));
         self.close_grace = grace;
         self
     }
@@ -111,6 +115,8 @@ impl Supervisor {
         if self.running.is_some() {
             self.stop();
         }
+        // A browser still shutting down would take the new window in.
+        self.wait_closing();
         self.pending = None;
         if let Some(dir) = &spec.prepare_dir {
             fs::create_dir_all(dir)?;
@@ -167,44 +173,83 @@ impl Supervisor {
     /// SIGKILL after the grace period. Blocks at most `close_grace` + `grace`
     /// + a little.
     pub fn stop(&mut self) {
-        let Some(mut r) = self.running.take() else { return };
-        if self.close_hook.as_ref().is_some_and(|hook| hook(r.pgid)) {
-            let deadline = Instant::now() + self.close_grace;
-            while r.refresh() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(30));
-            }
-            if !r.refresh() {
-                self.pending = Some(r.report(true));
-                return;
-            }
+        let Some(r) = self.running.take() else { return };
+        let report = shut_down(r, self.close_hook.as_deref(), self.close_grace, self.grace);
+        self.pending = Some(report);
+    }
+
+    /// Like [`stop`](Self::stop), without waiting: the app is closed by a
+    /// thread of its own and is no longer the foreground app at once. No
+    /// report: it was asked for. [`launch`](Self::launch) waits for it.
+    /// `after`: time left to the app first (its picture zooms out meanwhile).
+    pub fn stop_in_background(&mut self, after: Duration) {
+        let Some(r) = self.running.take() else { return };
+        let hook = self.close_hook.clone();
+        let (close_grace, grace) = (self.close_grace, self.grace);
+        let spawned = thread::Builder::new()
+            .name("app-close".into())
+            .spawn(move || {
+                thread::sleep(after);
+                drop(shut_down(r, hook.as_deref(), close_grace, grace));
+            });
+        if let Ok(handle) = spawned {
+            self.closing.push(handle);
         }
-        sys::signal_group(r.pgid, sys::SIGTERM);
-        let deadline = Instant::now() + self.grace;
-        while r.refresh() {
-            if Instant::now() >= deadline {
-                sys::signal_group(r.pgid, sys::SIGKILL);
-                if let Some(child) = &mut r.child {
-                    if let Ok(status) = child.wait() {
-                        r.code = status.code();
-                    }
-                    r.child = None;
-                }
-                // Give the kernel a moment to tear the group down.
-                let hard = Instant::now() + Duration::from_millis(500);
-                while sys::group_alive(r.pgid) && Instant::now() < hard {
-                    thread::sleep(Duration::from_millis(20));
-                }
-                break;
-            }
+        self.pending = None;
+    }
+
+    /// An app is still being closed in the background.
+    pub fn is_closing(&mut self) -> bool {
+        self.closing.retain(|h| !h.is_finished());
+        !self.closing.is_empty()
+    }
+
+    /// Wait for the apps closed in the background.
+    pub fn wait_closing(&mut self) {
+        for h in self.closing.drain(..) {
+            let _ = h.join();
+        }
+    }
+}
+
+/// See [`Supervisor::stop`].
+fn shut_down(mut r: Running, hook: Option<&(dyn Fn(i32) -> bool + Send + Sync)>, close_grace: Duration, grace: Duration) -> ExitReport {
+    if hook.is_some_and(|hook| hook(r.pgid)) {
+        let deadline = Instant::now() + close_grace;
+        while r.refresh() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(30));
         }
-        self.pending = Some(r.report(true));
+        if !r.refresh() {
+            return r.report(true);
+        }
     }
+    sys::signal_group(r.pgid, sys::SIGTERM);
+    let deadline = Instant::now() + grace;
+    while r.refresh() {
+        if Instant::now() >= deadline {
+            sys::signal_group(r.pgid, sys::SIGKILL);
+            if let Some(child) = &mut r.child {
+                if let Ok(status) = child.wait() {
+                    r.code = status.code();
+                }
+                r.child = None;
+            }
+            // Give the kernel a moment to tear the group down.
+            let hard = Instant::now() + Duration::from_millis(500);
+            while sys::group_alive(r.pgid) && Instant::now() < hard {
+                thread::sleep(Duration::from_millis(20));
+            }
+            break;
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+    r.report(true)
 }
 
 impl Drop for Supervisor {
     fn drop(&mut self) {
         self.stop();
+        self.wait_closing();
     }
 }
 
@@ -240,6 +285,23 @@ mod tests {
         assert_eq!((r.app_index, r.code, r.requested), (3, Some(7), false));
         assert!(!s.is_running());
         assert!(s.poll().is_none());
+    }
+
+    #[test]
+    fn stop_in_background_returns_at_once() {
+        let mut s = Supervisor::new().with_grace(Duration::from_millis(300));
+        // Ignores SIGTERM: only SIGKILL, after the grace period, ends it.
+        s.launch(0, "stubborn", &sh("trap '' TERM; sleep 30")).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let t = Instant::now();
+        s.stop_in_background(Duration::from_millis(100));
+        assert!(t.elapsed() < Duration::from_millis(100), "doesn't wait for the app");
+        assert!(!s.is_running());
+        assert!(s.poll().is_none(), "no report: it was asked for");
+        assert!(s.is_closing());
+        s.launch(1, "next", &sh("sleep 30")).unwrap();
+        assert!(!s.is_closing(), "launch waited for the closing app");
+        s.stop();
     }
 
     #[test]

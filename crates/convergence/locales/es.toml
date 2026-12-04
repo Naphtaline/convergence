@@ -35,6 +35,7 @@ subtitle = "Elige una app con el mando."
 empty = "No hay apps configuradas."
 empty_hint = "Añade bloques [[app]] en {file}"
 running = "Abierta"
+closing = "Cerrando…"
 updates = { one = "Actualización", other = "{n} actualizaciones" }
 
 [tile]
@@ -80,6 +81,7 @@ disconnected = "Mando desconectado"
 bridge_unavailable = "El mando no puede controlar esta app ({error}). Consulta el README: regla udev de uinput."
 
 [launch]
+wait = "{name} aún se está cerrando, un momento…"
 failed = "No se puede abrir {name}: {error}"
 not_found = "No se puede abrir {name}: no se encuentra «{program}»"
 exited = "{name} se ha detenido (código {code})"

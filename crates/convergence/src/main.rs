@@ -21,6 +21,8 @@ mod selfupdate;
 mod siteicon;
 mod spotify;
 mod hotkey;
+mod audiofade;
+mod livecap;
 mod mediakeys;
 mod state;
 mod systemapps;

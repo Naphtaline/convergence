@@ -39,8 +39,8 @@ Debian, Ubuntu, Mint, Raspberry Pi OS:
 sudo apt install ./convergence_0.1.0-1_amd64.deb
 ```
 
-Then choose **Convergence TV** at the login screen (with auto-login for a TV
-box). To build the package (needs Rust and `dpkg-dev`):
+Then choose **Convergence TV** at the login screen, or [start it on
+boot](#start-on-boot). To build the package (needs Rust and `dpkg-dev`):
 
 ```sh
 packaging/build-deb.sh     # → target/debian/convergence_<version>-1_<arch>.deb
@@ -51,7 +51,7 @@ packaging/build-deb.sh     # → target/debian/convergence_<version>-1_<arch>.de
 For other distributions, or to hack on it. Rust ≥ 1.80, plus:
 
 ```sh
-# Debian / Ubuntu / Raspberry Pi OS
+# Debian / Ubuntu / Linux Mint / Raspberry Pi OS
 sudo apt install build-essential pkg-config libudev-dev libx11-dev libxcursor-dev \
      libxrandr-dev libxi-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev chromium
 # Fedora
@@ -79,7 +79,46 @@ echo uinput | sudo tee /etc/modules-load.d/uinput.conf
 sudo modprobe uinput && sudo udevadm control --reload && sudo udevadm trigger
 ```
 
-Then choose **Convergence TV** at the login screen.
+Then choose **Convergence TV** at the login screen, or start it on boot.
+
+## Start on boot
+
+For a TV box: log in automatically, straight into Convergence, on Ubuntu,
+Linux Mint, Fedora or Arch. This uses LightDM, a login manager that starts
+X11 sessions on every distribution (GDM, Ubuntu's and Fedora's default, is
+phasing them out).
+
+**1. Install LightDM**, and Openbox (a small window manager that keeps
+focus and full-screen apps in order):
+
+```sh
+# Ubuntu
+sudo apt install lightdm lightdm-gtk-greeter openbox    # pick "lightdm" when asked
+# Linux Mint (already uses LightDM)
+sudo apt install openbox
+# Fedora
+sudo dnf install lightdm lightdm-gtk xorg-x11-server-Xorg openbox
+sudo systemctl enable --force lightdm
+# Arch
+sudo pacman -S lightdm lightdm-gtk-greeter xorg-server openbox
+sudo systemctl enable --force lightdm
+```
+
+**2. Log in automatically into Convergence TV** (the same everywhere; run it as
+the user who will watch TV):
+
+```sh
+sudo groupadd -rf autologin && sudo gpasswd -a "$USER" autologin
+sudo mkdir -p /etc/lightdm/lightdm.conf.d
+printf '[Seat:*]\nautologin-user=%s\nautologin-session=convergence\nuser-session=convergence\n' "$USER" \
+    | sudo tee /etc/lightdm/lightdm.conf.d/90-convergence.conf
+sudo reboot
+```
+
+The file is named `90-…` so it loads after the distribution's own settings
+(Mint's `70-linuxmint.conf` picks Cinnamon). To undo it, delete that file and
+reboot. To go back to GDM: `sudo dpkg-reconfigure lightdm` on Ubuntu,
+`sudo systemctl enable --force gdm` on Fedora.
 
 ## Controls
 

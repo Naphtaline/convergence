@@ -33,17 +33,28 @@ Everything is set up from the **Settings** tile:
 
 ## Install
 
-Debian, Ubuntu, Mint, Raspberry Pi OS:
+Debian, Ubuntu or Linux Mint on a 64-bit PC (amd64): download the `.deb` from
+the [releases](https://github.com/Naphtaline/convergence/releases) and install
+it.
 
 ```sh
-sudo apt install ./convergence_0.1.0-1_amd64.deb
+wget -O /tmp/convergence.deb https://github.com/Naphtaline/convergence/releases/download/0.1_rc/convergence_0.1.0-1_amd64.deb
+sudo apt install /tmp/convergence.deb      # apt pulls the libraries it needs
 ```
 
 Then choose **Convergence TV** at the login screen, or [start it on
-boot](#start-on-boot). To build the package (needs Rust and `dpkg-dev`):
+boot](#start-on-boot). `sudo apt remove convergence` uninstalls it and keeps
+your settings.
+
+To build the `.deb` yourself (Raspberry Pi OS and other architectures, or the
+latest code), with
+Rust, `dpkg-dev` and the packages listed under [Build from
+source](#build-from-source):
 
 ```sh
-packaging/build-deb.sh     # → target/debian/convergence_<version>-1_<arch>.deb
+git clone https://github.com/Naphtaline/convergence.git && cd convergence
+packaging/build-deb.sh                                  # add --small for low-power boxes
+sudo apt install ./target/debian/convergence_*.deb
 ```
 
 ## Build from source

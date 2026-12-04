@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2
 
 - **YouTube without ads, for real.** uBlock Origin Lite and SponsorBlock
   don't act on YouTube's TV interface, so the ads still played. Convergence

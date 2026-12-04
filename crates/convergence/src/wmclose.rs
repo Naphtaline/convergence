@@ -146,3 +146,19 @@ fn with_titled(
     }
     Ok(n)
 }
+
+/// Where the TV picture is, in pixels: the primary monitor (RandR), else
+/// the first one, else the whole screen. `(x, y, width, height)`.
+pub fn screen_area() -> Option<(i32, i32, u32, u32)> {
+    std::env::var_os("DISPLAY")?;
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = &conn.setup().roots[screen];
+    let whole = (0, 0, root.width_in_pixels as u32, root.height_in_pixels as u32);
+    use x11rb::protocol::randr::ConnectionExt as _;
+    let monitors = match conn.randr_get_monitors(root.root, true).ok().and_then(|c| c.reply().ok()) {
+        Some(r) => r.monitors,
+        None => return Some(whole),
+    };
+    let m = monitors.iter().find(|m| m.primary).or(monitors.first());
+    Some(m.map_or(whole, |m| (m.x as i32, m.y as i32, m.width as u32, m.height as u32)))
+}

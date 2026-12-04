@@ -16,11 +16,14 @@ pub struct Preferences {
     pub layout: String,
     /// Interface language: a code from `locales/` ("en", "fr", "es"…).
     pub language: String,
+    /// Screen resolution, "1920x1080"; empty: the screen's native one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub resolution: String,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Preferences { layout: String::new(), language: crate::i18n::DEFAULT.into() }
+        Preferences { layout: String::new(), language: crate::i18n::DEFAULT.into(), resolution: String::new() }
     }
 }
 

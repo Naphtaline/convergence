@@ -14,9 +14,13 @@ keyboard and trackpad.
 
 - **Web apps**: any site becomes a tile, opened full screen in Chromium with
   its own profile, so logins are kept.
-- **System apps**: Steam is built in. It opens in Big Picture, closes when you
-  go home, and can be installed from Settings. Add any other program by typing
-  its name.
+- **System apps**: Steam and Kodi are built in: shown once installed, and
+  installed from Settings when they're not. Steam opens in Big Picture and
+  closes when you go home. Add any other program by typing its name.
+- **Updates**: at start-up, Convergence itself (its GitHub releases), browser
+  extensions and system apps (Flatpak or apt) are checked for updates. An
+  orange dot leads to them in Settings, where **A** installs them. Convergence
+  shows a progress bar, then restarts into the new version.
 - **Controller everywhere**: inside apps, the pad works as a keyboard and
   mouse. **Guide** always brings you home.
 
@@ -25,10 +29,12 @@ Everything is set up from the **Settings** tile:
 | Page | |
 |---|---|
 | Display | tiles in a row or a grid |
+| Resolution | the TV's native one by default; another is kept only if you confirm it within 15 s |
 | Language | English, French, Spanish, or ~30 more translated by DeepL |
-| System apps | Steam, and any program installed on the computer |
+| System apps | Steam, Kodi, and any program installed on the computer |
 | Web apps | add a site from its link, hide or remove tiles |
 | Browser extensions | install from the Chrome Web Store or GitHub, with updates |
+| Software update | new versions of Convergence: download, install, restart |
 | Terminal | opens a terminal, in case something needs fixing by hand |
 
 ## Install
@@ -45,6 +51,11 @@ sudo apt install /tmp/convergence.deb      # apt pulls the libraries it needs
 Then choose **Convergence TV** at the login screen, or [start it on
 boot](#start-on-boot). `sudo apt remove convergence` uninstalls it and keeps
 your settings.
+
+Later versions install from **Settings › Software update**, without a
+password: the package lets the user at the TV install official releases only
+(the file must match the SHA-256 GitHub publishes for a release of this
+repository, and be newer than the one installed).
 
 To build the `.deb` yourself (Raspberry Pi OS and other architectures, or the
 latest code), with
@@ -108,10 +119,10 @@ sudo apt install lightdm lightdm-gtk-greeter openbox    # pick "lightdm" when as
 # Linux Mint (already uses LightDM)
 sudo apt install openbox
 # Fedora
-sudo dnf install lightdm lightdm-gtk xorg-x11-server-Xorg openbox
+sudo dnf install lightdm lightdm-gtk xorg-x11-server-Xorg xrandr openbox
 sudo systemctl enable --force lightdm
 # Arch
-sudo pacman -S lightdm lightdm-gtk-greeter xorg-server openbox
+sudo pacman -S lightdm lightdm-gtk-greeter xorg-server xorg-xrandr openbox
 sudo systemctl enable --force lightdm
 ```
 

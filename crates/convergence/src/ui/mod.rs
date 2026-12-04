@@ -141,6 +141,12 @@ pub struct LauncherApp {
     /// going home. Also what is followed when the app handed over to an
     /// instance already open, with no process of ours left.
     following: Option<Following>,
+    /// The screen to cover, in pixels (not `--windowed`); see [`LauncherApp::fill_screen`].
+    fill_screen: Option<(i32, i32, u32, u32)>,
+    /// Times the window was resized to the screen by hand.
+    fill_tries: u32,
+    /// Convergence was updated: close (to restart) once no app runs.
+    restart: bool,
 }
 
 /// See [`LauncherApp::following`].
@@ -178,7 +184,7 @@ impl LauncherApp {
     ) -> Self {
         let config_apps = config.apps;
         let system = crate::systemapps::installed_tiles(&config_apps);
-        let (apps, _) = crate::webapps::merge(config_apps.clone(), &webapps.saved, system);
+        let (apps, _) = crate::webapps::merge(crate::systemapps::without_missing(&config_apps), &webapps.saved, system);
         let carousel = Carousel::new(apps.len()).with_layout(prefs.prefs.layout());
         LauncherApp {
             labels,
@@ -198,6 +204,9 @@ impl LauncherApp {
             scroll: 0.0,
             running: None,
             extra: None,
+            fill_screen: None,
+            fill_tries: 0,
+            restart: false,
             launched_at: None,
             next_update_check: Some(Instant::now() + UPDATE_CHECK_DELAY),
             images: Default::default(),
@@ -290,6 +299,22 @@ impl LauncherApp {
                 }
             }
             Outcome::Launch(app) => self.launch_extra(ctx, app),
+            Outcome::Restart => self.restart = true,
+            Outcome::ScreenChanged(msg) => {
+                self.screen_changed();
+                if let Some((msg, err)) = msg {
+                    self.notify(msg, err);
+                }
+            }
+            Outcome::SaveResolution(key, msg) => {
+                self.prefs.prefs.resolution = key;
+                match self.prefs.prefs.save(&self.prefs.path) {
+                    Err(e) => self.notify(tr!("file.not_saved", file = self.prefs.path.display(), error = e), true),
+                    Ok(()) if !msg.is_empty() => self.notify(msg, false),
+                    Ok(()) => {}
+                }
+                self.screen_changed();
+            }
             Outcome::WebApps(list, msg) => {
                 self.webapps.saved = list;
                 match crate::webapps::save(&self.webapps.path, &self.webapps.saved) {
@@ -355,7 +380,7 @@ impl LauncherApp {
     fn rebuild_tiles(&mut self) {
         let focused = self.apps.get(self.carousel.focus).map(|a| a.id.clone());
         let system = crate::systemapps::installed_tiles(&self.config_apps);
-        let (apps, warnings) = crate::webapps::merge(self.config_apps.clone(), &self.webapps.saved, system);
+        let (apps, warnings) = crate::webapps::merge(crate::systemapps::without_missing(&self.config_apps), &self.webapps.saved, system);
         if let Some(w) = warnings.into_iter().next() {
             self.notify(w, true);
         }
@@ -424,6 +449,43 @@ impl LauncherApp {
         }
         self.settings_open = true;
         ctx.request_repaint();
+    }
+
+    /// Full screen even without a window manager: the full-screen request
+    /// is only honoured by one, so a session without Openbox would leave a
+    /// 1280×720 window in the corner of the TV. Then the window is moved and
+    /// sized to the screen by hand (a few times at most, never fighting a
+    /// window manager that says no).
+    /// The screen size comes from X11 (RandR), not from egui, whose monitor
+    /// size can be wrong without a window manager.
+    pub fn fill_screen(mut self, on: bool) -> Self {
+        self.fill_screen = if on { crate::wmclose::screen_area() } else { None };
+        self
+    }
+
+    /// New resolution: cover the new screen.
+    fn screen_changed(&mut self) {
+        if self.fill_screen.is_some() {
+            self.fill_screen = crate::wmclose::screen_area();
+            self.fill_tries = 0;
+        }
+    }
+
+    fn cover_screen(&mut self, ctx: &egui::Context) {
+        let Some((x, y, w, h)) = self.fill_screen else { return };
+        if self.fill_tries >= 5 {
+            return;
+        }
+        let Some(inner) = ctx.input(|i| i.viewport().inner_rect) else { return };
+        // egui works in points: pixels / scale factor.
+        let ppp = ctx.pixels_per_point();
+        let (pos, size) = (egui::pos2(x as f32, y as f32) / ppp, egui::vec2(w as f32, h as f32) / ppp);
+        if (inner.size() - size).abs().max_elem() < 2.0 && (inner.min - pos).abs().max_elem() < 2.0 {
+            return;
+        }
+        self.fill_tries += 1;
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
     }
 
     /// A home tile, or [`EXTRA`].
@@ -974,9 +1036,18 @@ impl LauncherApp {
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.cover_screen(ctx);
+        if let Some(o) = self.settings.as_mut().and_then(SettingsPage::tick) {
+            self.settings_outcome(ctx, o);
+        }
         self.drain_events(ctx);
         self.background_update_check(ctx);
         self.poll_app(ctx);
+        if self.restart && self.running.is_none() {
+            // main() starts the new version once the window is closed.
+            self.restart = false;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
         self.keyboard(ctx);
         egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| self.draw(ui));
         // Repaint for the clock / toast / app polling; otherwise egui sleeps.

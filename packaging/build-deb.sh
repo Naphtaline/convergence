@@ -69,6 +69,11 @@ sed -e '/^# Install:/,/^#  /d' -e 's|^\(\s*\)convergence$|\1/usr/bin/convergence
 sed 's|^Exec=.*|Exec=/usr/bin/convergence-session|' "$SRC/packaging/convergence.desktop" \
     | install -Dm644 /dev/stdin "$PKG/usr/share/xsessions/convergence.desktop"
 
+# Updates from Settings: the root helper, and the polkit rule for it.
+install -Dm755 "$SRC/packaging/install-update" "$PKG/usr/lib/convergence/install-update"
+install -Dm644 "$SRC/packaging/io.github.naphtaline.convergence.policy" \
+    "$PKG/usr/share/polkit-1/actions/io.github.naphtaline.convergence.policy"
+
 install -Dm644 "$SRC/packaging/99-convergence-uinput.rules" \
     "$PKG/usr/lib/udev/rules.d/99-convergence-uinput.rules"
 printf 'uinput\n' | install -Dm644 /dev/stdin "$PKG/usr/lib/modules-load.d/convergence.conf"
@@ -95,6 +100,9 @@ LINKED=$(cd "$SHLIB" && dpkg-shlibdeps -O "$PKG/usr/bin/convergence" 2>/dev/null
 # …plus the display libraries winit/glutin open at run time (dlopen).
 DLOPENED="libx11-6, libxcursor1, libxi6, libxrender1, libxkbcommon0, libxkbcommon-x11-0,
  libgl1, libegl1, libwayland-client0, libwayland-egl1"
+# …and the tools it runs: xrandr (resolution), xset (no screen blanking),
+# curl (updates, extensions), pkexec (installs and updates).
+TOOLS="x11-xserver-utils, curl, pkexec | policykit-1"
 
 HOMEPAGE=$(sed -n 's/^repository *= *"\(.*\)"/\1/p' "$SRC/Cargo.toml")
 case "$HOMEPAGE" in ""|*.invalid*) HOMEPAGE= ;; *) HOMEPAGE="Homepage: $HOMEPAGE
@@ -106,8 +114,8 @@ Version: $VERSION-$REVISION
 Architecture: $ARCH
 Maintainer: $NAME <$EMAIL>
 Installed-Size: $(du -sk --exclude=DEBIAN "$PKG" | cut -f1)
-Depends: ${LINKED:+$LINKED, }$DLOPENED
-Recommends: chromium | chromium-browser | google-chrome-stable | brave-browser | microsoft-edge-stable, curl, unzip
+Depends: ${LINKED:+$LINKED, }$DLOPENED, $TOOLS
+Recommends: chromium | chromium-browser | google-chrome-stable | brave-browser | microsoft-edge-stable, unzip
 Suggests: openbox
 Section: x11
 Priority: optional

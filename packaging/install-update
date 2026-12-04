@@ -1,0 +1,46 @@
+#!/bin/sh
+# Install an update of Convergence, as root: run by the shell through
+# pkexec (Settings › Software update), shipped in the .deb as
+# /usr/lib/convergence/install-update.
+#
+#   install-update /home/tv/.cache/convergence/update/convergence_0.2.0-1_amd64.deb
+#
+# Polkit lets the user at the TV run this without a password
+# (io.github.naphtaline.convergence.policy), so it trusts nothing it is
+# given: the file must be, byte for byte, a .deb published in the releases
+# of the repository below (GitHub's SHA-256 digest of the asset), of the
+# convergence package, and newer than the one installed.
+set -eu
+
+REPO=Naphtaline/convergence
+die() { echo "$*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "install-update must run as root (pkexec)."
+[ $# = 1 ] || die "Usage: install-update FILE.deb"
+case "$1" in /*.deb) ;; *) die "Not a .deb path: $1" ;; esac
+[ -f "$1" ] || die "No such file: $1"
+
+# A copy the user can't change any more (the original is theirs).
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+DEB=$TMP/convergence.deb
+head -c 200000000 < "$1" > "$DEB"
+
+SUM=$(sha256sum "$DEB" | cut -d' ' -f1)
+RELEASES=$(curl -sSfL --max-time 60 -A convergence-tv-shell \
+    -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$REPO/releases?per_page=100") \
+    || die "Can't reach GitHub to check the update."
+printf '%s' "$RELEASES" | grep -qi "\"digest\": *\"sha256:$SUM\"" \
+    || die "This file isn't a release of $REPO."
+
+[ "$(dpkg-deb -f "$DEB" Package)" = convergence ] || die "Not a convergence package."
+NEW=$(dpkg-deb -f "$DEB" Version)
+OLD=$(dpkg-query -W -f '${Version}' convergence 2>/dev/null || true)
+if [ -n "$OLD" ] && ! dpkg --compare-versions "$NEW" gt "$OLD"; then
+    die "Version $NEW isn't newer than $OLD."
+fi
+
+chmod 755 "$TMP"; chmod 644 "$DEB"   # apt reads it as _apt
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
+    -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$DEB"

@@ -1,10 +1,13 @@
 //! System apps: programs installed on the computer, shown as native tiles.
 //!
-//! - **Built in** ([`CATALOGUE`], Steam for now): a tile appears on the home
+//! - **Built in** ([`CATALOGUE`]: Steam, Kodi): a tile appears on the home
 //!   screen by itself once the program is installed (system package or
-//!   Flatpak). Not installed, Settings › System apps offers to install it:
-//!   Flatpak from Flathub for the user (no password), else the system
-//!   package through pkexec.
+//!   Flatpak), and a config.toml tile for one that isn't is left out. Not
+//!   installed, Settings › System apps offers to install it: Flatpak from
+//!   Flathub for the user (no password), else the system package through
+//!   pkexec.
+//! - **Updates**: at start-up, Flatpak and apt are asked which of these
+//!   programs have one ([`check_updates`]); A in Settings installs it.
 //! - **Added** from Settings › System apps › Add: any program with a
 //!   `.desktop` entry (picked from a list filtered as the name is typed), or
 //!   a command on `$PATH`. Saved in `webapps.toml` ([`UserSystemApp`]).
@@ -65,6 +68,19 @@ pub const CATALOGUE: &[SystemApp] = &[SystemApp {
     apt: "steam-installer",
     icon: "steam",
     color: "#1a9fff",
+}, SystemApp {
+    id: "kodi",
+    name: "Kodi",
+    subtitle: "system.kodi_subtitle",
+    programs: &["kodi"],
+    args: &[],
+    window: None,
+    stop: &[],
+    process: "kodi.bin",
+    flatpak: "tv.kodi.Kodi",
+    apt: "kodi",
+    icon: "kodi",
+    color: "#17b2e7",
 }];
 
 /// Where an installed built-in app was found.
@@ -256,6 +272,22 @@ pub fn is_builtin_program(app: &SystemApp, key: &str) -> bool {
     app.programs.contains(&key) || app.flatpak == key
 }
 
+/// config.toml tiles minus those of a built-in app that isn't installed
+/// (the default Kodi tile, say): Settings › System apps offers to install
+/// it instead, and the tile comes back once it is.
+pub fn without_missing(config_apps: &[AppEntry]) -> Vec<AppEntry> {
+    config_apps.iter().filter(|a| !is_missing_builtin(a)).cloned().collect()
+}
+
+fn is_missing_builtin(app: &AppEntry) -> bool {
+    let AppKind::Native { command } = &app.kind else { return false };
+    let Some(key) = program_key(command) else { return false };
+    let Some(sys) = CATALOGUE.iter().find(|c| is_builtin_program(c, &key)) else { return false };
+    // A path written in full counts if it is there.
+    let full = command.first().map(Path::new).filter(|p| p.is_absolute() && p.file_name().is_some_and(|f| f == key.as_str()));
+    !full.is_some_and(|p| p.exists()) && find(sys).is_none()
+}
+
 /// Tiles of the installed built-in apps that config.toml doesn't already
 /// have (a hand-written Steam tile wins).
 pub fn installed_tiles(config_apps: &[AppEntry]) -> Vec<AppEntry> {
@@ -292,7 +324,7 @@ pub fn install(app: &SystemApp, how: Installer) -> Result<(), String> {
 }
 
 /// Run a command; on failure, its last error line.
-fn run(cmd: &[&str]) -> Result<(), String> {
+pub(crate) fn run(cmd: &[&str]) -> Result<(), String> {
     let out = Command::new(cmd[0])
         .args(&cmd[1..])
         .stdin(Stdio::null())
@@ -310,6 +342,101 @@ fn run(cmd: &[&str]) -> Result<(), String> {
         (_, "") => format!("{} ({})", cmd[0], out.status),
         (_, l) => format!("{}: {l}", cmd[0]),
     })
+}
+
+// ── updates ─────────────────────────────────────────────────────────────
+
+/// Where an installed program's updates come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateSource {
+    /// A Flatpak (user or system-wide).
+    Flatpak(String),
+    /// The Debian package owning the program.
+    Apt(String),
+}
+
+/// Where the program `command` runs gets its updates from: its Flatpak,
+/// else the package that installed it (`dpkg-query -S`). None for a
+/// program installed by hand.
+pub fn update_source(command: &[String]) -> Option<UpdateSource> {
+    let key = program_key(command)?;
+    if command.first().and_then(|c| Path::new(c).file_name()).is_some_and(|f| f == "flatpak") {
+        return Some(UpdateSource::Flatpak(key));
+    }
+    let path = command
+        .first()
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.file_name().is_some_and(|f| f == key.as_str()))
+        .or_else(|| find_in_path(&key, path_var().as_deref()))?;
+    // dpkg knows the path it installed: as found, else with links resolved.
+    let real = fs::canonicalize(&path).ok();
+    [Some(path), real].into_iter().flatten().find_map(|p| {
+        let out = Command::new("dpkg-query").arg("-S").arg(&p).stderr(Stdio::null()).output().ok()?;
+        out.status.success().then(|| dpkg_owner(&String::from_utf8_lossy(&out.stdout))).flatten()
+    })
+    .map(UpdateSource::Apt)
+}
+
+/// "steam-installer: /usr/games/steam" → "steam-installer" (no ":amd64").
+fn dpkg_owner(out: &str) -> Option<String> {
+    let line = out.lines().next()?;
+    let (pkgs, _) = line.split_once(": ")?;
+    let pkg = pkgs.split(',').next()?.trim();
+    let pkg = pkg.split(':').next()?;
+    (!pkg.is_empty() && !pkg.contains(' ')).then(|| pkg.to_string())
+}
+
+/// Package names in `apt list --upgradable`.
+fn apt_upgradable(out: &str) -> HashSet<String> {
+    out.lines()
+        .filter(|l| l.contains("[upgradable"))
+        .filter_map(|l| l.split_once('/').map(|(name, _)| name.to_string()))
+        .collect()
+}
+
+/// Which of `targets` (id, command) have an update waiting (blocking: on
+/// a worker thread). Flatpak asks Flathub; apt reads the package lists the
+/// system keeps up to date. The bool: a lookup failed (offline…).
+pub fn check_updates(targets: &[(String, Vec<String>)]) -> (Vec<(String, UpdateSource)>, bool) {
+    let sources: Vec<(String, UpdateSource)> =
+        targets.iter().filter_map(|(id, cmd)| update_source(cmd).map(|s| (id.clone(), s))).collect();
+    let mut failed = false;
+    let mut listed = |wanted: bool, cmd: &[&str], parse: fn(&str) -> HashSet<String>| -> HashSet<String> {
+        if !wanted {
+            return HashSet::new();
+        }
+        match Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::null()).stderr(Stdio::null()).output() {
+            Ok(out) if out.status.success() => parse(&String::from_utf8_lossy(&out.stdout)),
+            _ => {
+                failed = true;
+                HashSet::new()
+            }
+        }
+    };
+    let flatpaks = listed(
+        sources.iter().any(|(_, s)| matches!(s, UpdateSource::Flatpak(_))),
+        &["flatpak", "remote-ls", "--updates", "--columns=application"],
+        |out| out.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
+    );
+    let debs = listed(sources.iter().any(|(_, s)| matches!(s, UpdateSource::Apt(_))), &["apt", "list", "--upgradable"], apt_upgradable);
+    let found = sources
+        .into_iter()
+        .filter(|(_, s)| match s {
+            UpdateSource::Flatpak(id) => flatpaks.contains(id),
+            UpdateSource::Apt(pkg) => debs.contains(pkg),
+        })
+        .collect();
+    (found, failed)
+}
+
+/// Install an update (blocking). apt asks for the administrator password.
+pub fn update(source: &UpdateSource) -> Result<(), String> {
+    match source {
+        UpdateSource::Flatpak(id) => run(&["flatpak", "update", "--noninteractive", "-y", id]),
+        UpdateSource::Apt(pkg) => {
+            run(&["pkexec", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "--only-upgrade", "-y", pkg])
+        }
+    }
 }
 
 // ── tiles added from Settings ───────────────────────────────────────────
@@ -610,6 +737,40 @@ pub fn typed_command(text: &str) -> Option<DesktopApp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_lookups_parse_dpkg_and_apt() {
+        assert_eq!(dpkg_owner("steam-installer: /usr/games/steam\n").as_deref(), Some("steam-installer"));
+        assert_eq!(dpkg_owner("kodi-bin:amd64, kodi: /usr/bin/kodi").as_deref(), Some("kodi-bin"));
+        assert_eq!(dpkg_owner("diversion by foo from: /usr/bin/x"), None);
+        let apt = "Listing...\nkodi/noble-updates 2:21.2 amd64 [upgradable from: 2:21.1]\nsteam-installer/noble 1:1.0.0.79 i386\n";
+        assert_eq!(apt_upgradable(apt), HashSet::from(["kodi".to_string()]));
+        // A Flatpak tile: its id, no lookup needed.
+        let cmd = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(update_source(&cmd(&["flatpak", "run", "tv.kodi.Kodi"])), Some(UpdateSource::Flatpak("tv.kodi.Kodi".into())));
+        assert_eq!(update_source(&cmd(&["/nonexistent/convergence-test-program"])), None);
+    }
+
+    #[test]
+    fn only_missing_builtins_are_dropped() {
+        let raw = |cmd: &[&str]| RawApp {
+            name: "X".into(),
+            kind: "native".into(),
+            command: cmd.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        };
+        let other = AppEntry::from_raw(raw(&["/bin/sh"]), 0).unwrap();
+        assert_eq!(without_missing(&[other.clone()]), [other], "not a built-in app");
+        // Written in full and there: kept, whatever $PATH says.
+        let here = std::env::current_exe().unwrap();
+        let dir = std::env::temp_dir().join(format!("conv-kodi-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kodi = dir.join("kodi");
+        fs::copy(here, &kodi).unwrap();
+        let tile = AppEntry::from_raw(raw(&[kodi.to_str().unwrap()]), 0).unwrap();
+        assert_eq!(without_missing(&[tile.clone()]), [tile]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn exec_lines() {

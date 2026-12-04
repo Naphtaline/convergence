@@ -3,6 +3,7 @@
 //! ```text
 //! Settings (menu of sections)
 //! ├─ Display: home screen layout (row / grid)
+//! ├─ Resolution: the TV's modes; one picked is kept only if confirmed
 //! ├─ Language: the interface language (built-in ones + locales/*.toml)
 //! │  └─ Add: a list of languages; one picked becomes a file to translate
 //! ├─ System apps: built-in ones (Steam: installed → hide / show, not
@@ -11,9 +12,12 @@
 //! ├─ Web apps: every web app tile; added ones can be removed,
 //! │  config.toml ones hidden / shown again
 //! │  └─ Add: one field — a link, optionally after a name
-//! └─ Browser extensions: check for updates, installed extensions
-//!    └─ Add: one field — a name searches the Chrome Web Store,
-//!       a link / id / GitHub "owner/repo" installs directly
+//! ├─ Browser extensions: check for updates, installed extensions
+//! │  └─ Add: one field — a name searches the Chrome Web Store,
+//! │     a link / id / GitHub "owner/repo" installs directly
+//! ├─ Software update: new releases of Convergence (GitHub), installed
+//! │  with a progress bar, then the shell restarts into the new version
+//! └─ Terminal: opens one (not a page)
 //! ```
 //!
 //! Every page is a vertical list driven by the pad (up/down, A, B), the
@@ -23,6 +27,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use convergence_core::apps::{Accent, AppEntry, AppKind};
 use convergence_core::input::{Dir, UiAction};
@@ -31,9 +36,11 @@ use eframe::egui::{self, vec2, Align2, Color32, FontId, Key, Painter, Rect, Roun
 
 use super::theme::{self, Grid};
 use super::{spinner, text, InputKind};
+use crate::display::{self, Mode};
 use crate::extensions::{self, Extension, Installed, Release, SearchResult, Source, UserInput};
+use crate::selfupdate;
 use crate::state::UiEvent;
-use crate::systemapps::{self, DesktopApp, Found, Installer, SystemApp, UserSystemApp};
+use crate::systemapps::{self, DesktopApp, Found, Installer, SystemApp, UpdateSource, UserSystemApp};
 use crate::webapps::{self, Saved, UserWebApp};
 
 const LEFT: f32 = 72.0;
@@ -60,7 +67,45 @@ pub enum ExtEvent {
     WebIcon { id: String, result: Result<crate::siteicon::SiteIcon, String> },
     /// A built-in system app (Steam) finished installing.
     SystemInstalled { id: String, result: Result<(), String> },
+    /// Native apps with an update waiting (ids of System apps rows); `failed`:
+    /// a lookup failed (offline).
+    AppUpdates { found: Vec<(String, UpdateSource)>, failed: bool },
+    /// A native app finished updating.
+    AppUpdated { id: String, result: Result<(), String> },
+    /// Convergence's newest release, when newer than this one.
+    ShellRelease(Result<Option<selfupdate::Release>, String>),
+    /// Bytes of the Convergence update downloaded so far.
+    ShellProgress(u64),
+    /// The update is downloaded and checked: being installed.
+    ShellInstalling,
+    /// The update is installed (the shell then restarts).
+    ShellInstalled(Result<(), String>),
 }
+
+/// Settings › Software update.
+#[derive(Debug, Clone)]
+enum Shell {
+    /// Not checked yet (or the start-up check failed).
+    Idle,
+    Checking,
+    UpToDate,
+    Available(selfupdate::Release),
+    /// Bytes downloaded so far.
+    Downloading(selfupdate::Release, u64),
+    Installing(selfupdate::Release),
+    Restarting(selfupdate::Release),
+    /// The error, and the release to try again (None: the check failed).
+    Failed(String, Option<selfupdate::Release>),
+}
+
+impl Shell {
+    fn busy(&self) -> bool {
+        matches!(self, Shell::Checking | Shell::Downloading(..) | Shell::Installing(_) | Shell::Restarting(_))
+    }
+}
+
+/// How long "Restarting…" shows before the shell restarts.
+const RESTART_DELAY: Duration = Duration::from_millis(1500);
 
 /// A built-in system app and whether it is here.
 struct Builtin {
@@ -105,10 +150,36 @@ enum Page {
     AddLanguage = 7,
     SystemApps = 8,
     AddSystem = 9,
+    Resolution = 10,
+    Update = 11,
 }
 
 /// Menu entries, in order. The terminal comes after them (not a page).
-const MENU: [Page; 5] = [Page::Display, Page::Language, Page::SystemApps, Page::WebApps, Page::Extensions];
+const MENU: [Page; 7] = [
+    Page::Display,
+    Page::Resolution,
+    Page::Language,
+    Page::SystemApps,
+    Page::WebApps,
+    Page::Extensions,
+    Page::Update,
+];
+
+/// A resolution being tried: switched back unless kept in time (a TV that
+/// can't show it would otherwise stay black).
+struct Trial {
+    previous: Mode,
+    chosen: Mode,
+    until: Instant,
+}
+
+/// How long a new resolution waits to be kept.
+const TRIAL: Duration = Duration::from_secs(15);
+
+/// "1920 × 1080".
+fn mode_label(m: &Mode) -> String {
+    format!("{} × {}", m.width, m.height)
+}
 
 /// State of the name search on the add page.
 enum Search {
@@ -160,7 +231,7 @@ impl Item {
 pub struct SettingsPage {
     page: Page,
     /// Focused item, per page.
-    focus: [usize; 10],
+    focus: [usize; 12],
     layout: Layout,
     /// Built-in system apps (Steam), installed or not.
     builtin: Vec<Builtin>,
@@ -211,6 +282,21 @@ pub struct SettingsPage {
     outcome: Option<Outcome>,
     /// Command of Settings › Terminal (looked up when Settings opens).
     terminal: Option<Vec<String>>,
+    /// The TV output and its resolutions (read again on each visit).
+    screen: Option<display::Output>,
+    trial: Option<Trial>,
+    /// System apps with an update waiting (row id, where it comes from).
+    app_updates: Vec<(String, UpdateSource)>,
+    app_checking: bool,
+    /// Ids of the apps being updated.
+    app_updating: Vec<String>,
+    /// Version of the convergence package (None: built from source).
+    installed: Option<String>,
+    shell: Shell,
+    /// The Convergence check is the start-up one: no messages.
+    shell_quiet: bool,
+    /// When to restart into the update just installed.
+    restart_at: Option<Instant>,
 }
 
 /// What the launcher should do after a settings action.
@@ -227,6 +313,13 @@ pub enum Outcome {
     WebApps(Saved, String),
     /// Open this app (not a home tile): the terminal.
     Launch(AppEntry),
+    /// The screen resolution changed: cover the new screen (and show this).
+    ScreenChanged(Option<(String, bool)>),
+    /// Keep this resolution ("" for the native one) in the preferences.
+    SaveResolution(String, String),
+    /// Convergence was updated: close, to start again as the new version
+    /// (once no app is running).
+    Restart,
 }
 
 impl SettingsPage {
@@ -249,7 +342,7 @@ impl SettingsPage {
             .collect();
         SettingsPage {
             page: Page::Menu,
-            focus: [0; 10],
+            focus: [0; 12],
             layout,
             builtin: {
                 let keys = systemapps::keys_of(config_apps);
@@ -299,6 +392,15 @@ impl SettingsPage {
             quiet_icons: Vec::new(),
             outcome: None,
             terminal: crate::terminal::command(),
+            screen: display::output(),
+            trial: None,
+            app_updates: Vec::new(),
+            app_checking: false,
+            app_updating: Vec::new(),
+            installed: selfupdate::installed_version(),
+            shell: Shell::Idle,
+            shell_quiet: false,
+            restart_at: None,
         }
     }
 
@@ -344,15 +446,209 @@ impl SettingsPage {
                 self.check(i, false, tx, ctx);
             }
         }
+        self.check_app_updates(tx, ctx);
+        if matches!(self.shell, Shell::Idle) {
+            self.check_shell(true, tx, ctx);
+        }
+    }
+
+    /// Look for a newer Convergence on GitHub; `quiet`: the start-up check
+    /// (a dot if there is one, nothing else).
+    fn check_shell(&mut self, quiet: bool, tx: &Sender<UiEvent>, ctx: &egui::Context) {
+        if self.shell.busy() {
+            return;
+        }
+        self.shell = Shell::Checking;
+        self.shell_quiet = quiet;
+        let installed = self.installed.clone();
+        let (tx, ctx) = (tx.clone(), ctx.clone());
+        worker(move || {
+            let result = selfupdate::check(installed.as_deref());
+            let _ = tx.send(UiEvent::Extension(ExtEvent::ShellRelease(result)));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Download, check and install `rel`, reporting progress.
+    fn start_shell_update(&mut self, rel: selfupdate::Release, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Outcome {
+        if !selfupdate::can_install() {
+            self.shell = Shell::Failed(tr!("update.no_helper"), Some(rel));
+            return Outcome::Stay;
+        }
+        self.shell = Shell::Downloading(rel.clone(), 0);
+        let (tx, ctx) = (tx.clone(), ctx.clone());
+        worker(move || {
+            let send = |ev| {
+                let _ = tx.send(UiEvent::Extension(ev));
+                ctx.request_repaint();
+            };
+            let dir = selfupdate::download_dir();
+            let result = selfupdate::download(&rel, &dir, |n| send(ExtEvent::ShellProgress(n))).and_then(|deb| {
+                send(ExtEvent::ShellInstalling);
+                selfupdate::install(&deb)
+            });
+            let _ = std::fs::remove_dir_all(&dir);
+            send(ExtEvent::ShellInstalled(result));
+        });
+        Outcome::Stay
+    }
+
+    /// The Software update menu line.
+    fn shell_summary(&self) -> String {
+        let version = selfupdate::current_label(self.installed.as_deref());
+        match &self.shell {
+            Shell::Idle => tr!("update.version", version = version),
+            Shell::Checking => tr!("update.checking"),
+            Shell::UpToDate => tr!("update.up_to_date_detail", version = version),
+            Shell::Available(r) => tr!("update.available_detail", version = r.version),
+            Shell::Downloading(r, done) => {
+                tr!("update.downloading_detail", version = r.version, percent = percent(*done, r.size))
+            }
+            Shell::Installing(_) => tr!("update.installing"),
+            Shell::Restarting(_) => tr!("update.restarting"),
+            Shell::Failed(e, _) => e.clone(),
+        }
+    }
+
+    /// The one row of Software update: check, or update.
+    fn update_items(&self, focused: bool) -> Vec<Item> {
+        let a = |item: &mut Item, key: &str| {
+            if focused {
+                item.status = tr!(key);
+                item.color = theme::FOCUS;
+                item.strong = true;
+            }
+        };
+        let mut item = match &self.shell {
+            Shell::Idle | Shell::Failed(_, None) => {
+                let mut item = Item::new(tr!("update.check"), tr!("update.check_detail"));
+                a(&mut item, "update.a_check");
+                item
+            }
+            Shell::Checking => {
+                let mut item = Item::new(tr!("update.check"), tr!("update.check_detail"));
+                item.status = tr!("update.checking");
+                item.busy = true;
+                item
+            }
+            Shell::UpToDate => {
+                let mut item = Item::new(tr!("update.check"), tr!("update.check_detail"));
+                item.status = tr!("update.up_to_date");
+                item.color = theme::FOCUS;
+                item.check = true;
+                a(&mut item, "update.a_check");
+                item
+            }
+            Shell::Available(r) | Shell::Failed(_, Some(r)) => {
+                let title = match self.shell {
+                    Shell::Available(_) => tr!("update.install", version = r.version),
+                    _ => tr!("update.retry", version = r.version),
+                };
+                let mut item = Item::new(title, release_detail(r));
+                item.dot = true;
+                item.status = tr!("update.available");
+                a(&mut item, "update.a_update");
+                item
+            }
+            Shell::Downloading(r, _) | Shell::Installing(r) | Shell::Restarting(r) => {
+                let mut item = Item::new(tr!("update.install", version = r.version), release_detail(r));
+                item.status = tr!(match self.shell {
+                    Shell::Downloading(..) => "update.downloading",
+                    Shell::Installing(_) => "update.installing",
+                    _ => "update.restarting",
+                });
+                item.busy = true;
+                item
+            }
+        };
+        item.button = true;
+        vec![item]
+    }
+
+    /// Ask Flatpak / apt about the installed system apps (no messages).
+    fn check_app_updates(&mut self, tx: &Sender<UiEvent>, ctx: &egui::Context) {
+        if self.app_checking {
+            return;
+        }
+        let targets: Vec<(String, Vec<String>)> = self
+            .builtin
+            .iter()
+            .filter_map(|b| b.found.as_ref().map(|f| (b.app.id.to_string(), systemapps::command(b.app, f))))
+            .chain(self.system_apps.iter().map(|a| (a.id.clone(), a.command.clone())))
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        self.app_checking = true;
+        let (tx, ctx) = (tx.clone(), ctx.clone());
+        worker(move || {
+            let (found, failed) = systemapps::check_updates(&targets);
+            let _ = tx.send(UiEvent::Extension(ExtEvent::AppUpdates { found, failed }));
+            ctx.request_repaint();
+        });
+    }
+
+    fn app_update(&self, id: &str) -> Option<&UpdateSource> {
+        self.app_updates.iter().find(|(i, _)| i == id).map(|(_, s)| s)
+    }
+
+    fn app_name(&self, id: &str) -> String {
+        match self.builtin.iter().find(|b| b.app.id == id) {
+            Some(b) => b.app.name.to_string(),
+            None => self.system_apps.iter().find(|a| a.id == id).map_or(id.to_string(), |a| a.name.clone()),
+        }
+    }
+
+    /// A on a system app with an update: install it.
+    fn start_app_update(&mut self, id: &str, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Outcome {
+        let Some(source) = self.app_update(id).cloned() else { return Outcome::Stay };
+        if self.app_updating.iter().any(|u| u == id) {
+            return Outcome::Stay;
+        }
+        self.app_updating.push(id.to_string());
+        let name = self.app_name(id);
+        let (id, tx, ctx) = (id.to_string(), tx.clone(), ctx.clone());
+        worker(move || {
+            let result = systemapps::update(&source);
+            let _ = tx.send(UiEvent::Extension(ExtEvent::AppUpdated { id, result }));
+            ctx.request_repaint();
+        });
+        Outcome::Toast(tr!("system.updating_toast", name = name), false)
+    }
+
+    /// The update dot and status of a System apps row.
+    fn mark_update(&self, item: &mut Item, id: &str, focused: bool, confirming: bool) {
+        if self.app_updating.iter().any(|u| u == id) {
+            item.status = tr!("system.updating");
+            item.color = theme::MUTED;
+            item.strong = false;
+            item.check = false;
+            item.busy = true;
+        } else if self.app_update(id).is_some() {
+            item.dot = true;
+            if !confirming {
+                item.check = false;
+                item.status = if focused { tr!("system.a_update") } else { tr!("system.update_available") };
+                item.color = if focused { theme::FOCUS } else { theme::MUTED };
+                item.strong = focused;
+            }
+        }
     }
 
     /// True once, after a quiet check where some lookups failed.
     pub fn take_quiet_failure(&mut self) -> bool {
-        self.quiet.is_empty() && std::mem::take(&mut self.quiet_failed)
+        self.quiet.is_empty()
+            && !self.app_checking
+            && !matches!(self.shell, Shell::Checking)
+            && std::mem::take(&mut self.quiet_failed)
     }
 
-    /// Extensions with an update ready to install.
+    /// Updates ready to install: extensions and system apps.
     pub fn updates(&self) -> usize {
+        self.ext_updates() + self.app_updates.len() + usize::from(matches!(self.shell, Shell::Available(_)))
+    }
+
+    fn ext_updates(&self) -> usize {
         self.rows.iter().filter(|r| matches!(r.status, Status::Available(_))).count()
     }
 
@@ -366,6 +662,18 @@ impl SettingsPage {
                 row.status = prev.status.clone();
             }
         }
+        let ids: Vec<String> = self
+            .builtin
+            .iter()
+            .filter(|b| b.found.is_some())
+            .map(|b| b.app.id.to_string())
+            .chain(self.system_apps.iter().map(|a| a.id.clone()))
+            .collect();
+        self.app_updates = old.app_updates.iter().filter(|(id, _)| ids.contains(id)).cloned().collect();
+        // A Convergence update keeps going (its events come to this page).
+        self.shell = old.shell.clone();
+        self.shell_quiet = old.shell_quiet;
+        self.restart_at = old.restart_at;
     }
 
     pub fn busy(&self) -> bool {
@@ -374,6 +682,9 @@ impl SettingsPage {
             || !self.fetching_icons.is_empty()
             || crate::translate::any_running()
             || self.builtin.iter().any(|b| b.installing)
+            || self.app_checking
+            || !self.app_updating.is_empty()
+            || self.shell.busy()
     }
 
     /// Breadcrumb (after the shell's name), page title and subtitle.
@@ -382,6 +693,10 @@ impl SettingsPage {
         let (path, title, subtitle) = match self.page {
             Page::Menu => (crumbs(&["settings.title"]), "settings.title", "settings.subtitle"),
             Page::Display => (crumbs(&["settings.title", "display.title"]), "display.title", "display.subtitle"),
+            Page::Resolution => {
+                (crumbs(&["settings.title", "resolution.title"]), "resolution.title", "resolution.subtitle")
+            }
+            Page::Update => (crumbs(&["settings.title", "update.title"]), "update.title", "update.subtitle"),
             Page::Language => (crumbs(&["settings.title", "language.title"]), "language.title", "language.subtitle"),
             Page::AddLanguage => {
                 (crumbs(&["settings.title", "language.title", "common.add"]), "language.add_title", "language.add_subtitle")
@@ -448,6 +763,8 @@ impl SettingsPage {
         match self.page {
             Page::Menu => MENU.len() + 1,
             Page::Display => 2,
+            Page::Resolution => self.screen.as_ref().map_or(1, |o| o.modes.len().max(1)),
+            Page::Update => 1,
             // The languages, then "Add a language…".
             Page::Language => crate::i18n::available().len() + 1,
             Page::AddLanguage => self.addable_languages().len(),
@@ -486,6 +803,11 @@ impl SettingsPage {
         if page == Page::AddSystem && self.desktop_apps.is_empty() {
             self.desktop_apps = systemapps::scan();
         }
+        if page == Page::Resolution {
+            // The TV may have been changed meanwhile; start on the mode in use.
+            self.screen = display::output();
+            self.set_focus(self.screen.as_ref().and_then(|o| o.current).unwrap_or(0));
+        }
         if page == Page::Display {
             // Start on the layout in use, like the home screen starts on a tile.
             self.set_focus(layout_index(self.layout));
@@ -518,7 +840,13 @@ impl SettingsPage {
                 }
                 match self.page {
                     Page::Menu => return Outcome::Close,
-                    Page::Display | Page::Language | Page::Extensions | Page::WebApps | Page::SystemApps => {
+                    Page::Display
+                    | Page::Resolution
+                    | Page::Update
+                    | Page::Language
+                    | Page::Extensions
+                    | Page::WebApps
+                    | Page::SystemApps => {
                         self.go(Page::Menu)
                     }
                     Page::AddSystem => self.go(Page::SystemApps),
@@ -578,6 +906,102 @@ impl SettingsPage {
         })
     }
 
+    /// A on a resolution: switch to it for [`TRIAL`]; A again on it keeps it.
+    fn choose_resolution(&mut self, idx: usize) -> Outcome {
+        let Some(out) = self.screen.clone() else { return Outcome::Stay };
+        let Some(mode) = out.modes.get(idx).cloned() else { return Outcome::Stay };
+        // Saved as "" when native: another TV then gets its own native one.
+        let key = if out.native == Some(idx) { String::new() } else { mode.key() };
+        if self.trial.as_ref().is_some_and(|t| t.chosen.same_size(&mode)) {
+            self.trial = None;
+            return Outcome::SaveResolution(key, tr!("resolution.kept", resolution = mode_label(&mode)));
+        }
+        if self.trial.is_none() && out.current == Some(idx) {
+            return Outcome::SaveResolution(key, String::new());
+        }
+        // Back to where the trial started, not to the previous trial.
+        let previous = match &self.trial {
+            Some(t) => Some(t.previous.clone()),
+            None => out.current.map(|i| out.modes[i].clone()),
+        };
+        if let Err(e) = display::apply(&out.name, &mode) {
+            return Outcome::Toast(tr!("resolution.failed", error = e), true);
+        }
+        self.screen = display::output();
+        match previous {
+            Some(previous) => {
+                self.trial = Some(Trial { previous, chosen: mode, until: Instant::now() + TRIAL });
+                Outcome::ScreenChanged(None)
+            }
+            // Nothing to go back to: kept at once.
+            None => Outcome::SaveResolution(key, tr!("resolution.kept", resolution = mode_label(&mode))),
+        }
+    }
+
+    /// Every frame: a resolution not kept in time is switched back.
+    pub fn tick(&mut self) -> Option<Outcome> {
+        if self.restart_at.is_some_and(|at| at <= Instant::now()) {
+            self.restart_at = None;
+            return Some(Outcome::Restart);
+        }
+        if self.trial.as_ref()?.until > Instant::now() {
+            return None;
+        }
+        let trial = self.trial.take()?;
+        let name = self.screen.as_ref()?.name.clone();
+        let result = display::apply(&name, &trial.previous);
+        self.screen = display::output();
+        Some(Outcome::ScreenChanged(Some(match result {
+            Ok(()) => (tr!("resolution.reverted", resolution = mode_label(&trial.previous)), false),
+            Err(e) => (tr!("resolution.failed", error = e), true),
+        })))
+    }
+
+    fn resolution_detail(&self) -> String {
+        let Some(out) = &self.screen else { return tr!("resolution.unavailable") };
+        match out.current.map(|i| (i, &out.modes[i])) {
+            Some((i, m)) if out.native == Some(i) => format!("{} · {}", mode_label(m), tr!("resolution.native")),
+            Some((_, m)) => mode_label(m),
+            None => tr!("resolution.unavailable"),
+        }
+    }
+
+    fn resolution_items(&self) -> Vec<Item> {
+        let Some(out) = &self.screen else {
+            return vec![Item::new(tr!("resolution.unavailable"), tr!("resolution.unavailable_detail"))];
+        };
+        out.modes
+            .iter()
+            .enumerate()
+            .map(|(n, m)| {
+                let mut detail = Vec::new();
+                if m.rate > 0.0 {
+                    let whole = (m.rate - m.rate.round()).abs() < 0.05;
+                    detail.push(if whole { format!("{:.0} Hz", m.rate) } else { format!("{:.2} Hz", m.rate) });
+                }
+                if out.native == Some(n) {
+                    detail.push(tr!("resolution.native"));
+                }
+                let mut item = Item::new(mode_label(m), detail.join(" · "));
+                match &self.trial {
+                    Some(t) if t.chosen.same_size(m) => {
+                        let left = t.until.saturating_duration_since(Instant::now()).as_secs() + 1;
+                        item.status = tr!("resolution.keep", n = left);
+                        item.color = theme::FOCUS;
+                        item.strong = true;
+                    }
+                    _ if out.current == Some(n) => {
+                        item.status = tr!("common.active");
+                        item.color = theme::FOCUS;
+                        item.check = true;
+                    }
+                    _ => {}
+                }
+                item
+            })
+            .collect()
+    }
+
     fn activate(&mut self, idx: usize, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Outcome {
         match self.page {
             Page::Menu if idx >= MENU.len() => match self.terminal.clone().and_then(crate::terminal::entry) {
@@ -586,8 +1010,21 @@ impl SettingsPage {
             },
             Page::Menu => {
                 self.go(MENU[idx]);
+                // Opening Software update looks for a release (again).
+                if MENU[idx] == Page::Update && matches!(self.shell, Shell::Idle | Shell::UpToDate | Shell::Failed(_, None)) {
+                    self.check_shell(false, tx, ctx);
+                }
                 Outcome::Stay
             }
+            Page::Update => match self.shell.clone() {
+                Shell::Idle | Shell::UpToDate | Shell::Failed(_, None) => {
+                    self.check_shell(false, tx, ctx);
+                    Outcome::Stay
+                }
+                Shell::Available(rel) | Shell::Failed(_, Some(rel)) => self.start_shell_update(rel, tx, ctx),
+                _ => Outcome::Stay,
+            },
+            Page::Resolution => self.choose_resolution(idx),
             Page::Language => match crate::i18n::available().into_iter().nth(idx) {
                 Some((code, _)) if code != crate::i18n::current() => Outcome::SetLanguage(code),
                 Some(_) => Outcome::Stay,
@@ -747,7 +1184,15 @@ impl SettingsPage {
         self.confirm_remove = None;
         if let Some(b) = self.builtin.get(row) {
             let (app, name) = (b.app, b.app.name);
-            if b.installing || b.in_config {
+            if b.installing {
+                return Outcome::Stay;
+            }
+            if b.found.is_some() && self.app_update(app.id).is_some() {
+                return self.start_app_update(app.id, tx, ctx);
+            }
+            // Installed, with a config.toml tile: the config shows it. (Missing,
+            // it can be installed here like any built-in app.)
+            if b.in_config && b.found.is_some() {
                 return Outcome::Stay;
             }
             if b.found.is_some() {
@@ -783,6 +1228,10 @@ impl SettingsPage {
         let i = row - self.builtin.len();
         if i >= self.system_apps.len() {
             return Outcome::Stay;
+        }
+        let id = self.system_apps[i].id.clone();
+        if self.app_update(&id).is_some() {
+            return self.start_app_update(&id, tx, ctx);
         }
         if !confirmed {
             self.confirm_remove = Some(row);
@@ -978,6 +1427,73 @@ impl SettingsPage {
                 None
             }
             ExtEvent::Publisher { name: None, .. } => None,
+            ExtEvent::ShellRelease(result) => {
+                let quiet = std::mem::take(&mut self.shell_quiet);
+                if !matches!(self.shell, Shell::Checking) {
+                    return None;
+                }
+                self.shell = match result {
+                    Ok(Some(rel)) => Shell::Available(rel),
+                    Ok(None) => Shell::UpToDate,
+                    // Offline at start-up: tried again later, quietly.
+                    Err(_) if quiet => {
+                        self.quiet_failed = true;
+                        Shell::Idle
+                    }
+                    Err(e) => Shell::Failed(e, None),
+                };
+                None
+            }
+            ExtEvent::ShellProgress(done) => {
+                if let Shell::Downloading(_, n) = &mut self.shell {
+                    *n = done;
+                }
+                None
+            }
+            ExtEvent::ShellInstalling => {
+                if let Shell::Downloading(rel, _) = &self.shell {
+                    self.shell = Shell::Installing(rel.clone());
+                }
+                None
+            }
+            ExtEvent::ShellInstalled(result) => {
+                let rel = match &self.shell {
+                    Shell::Downloading(r, _) | Shell::Installing(r) => r.clone(),
+                    _ => return None,
+                };
+                match result {
+                    Ok(()) => {
+                        selfupdate::RESTART.store(true, std::sync::atomic::Ordering::SeqCst);
+                        self.restart_at = Some(Instant::now() + RESTART_DELAY);
+                        let msg = tr!("update.done", version = rel.version);
+                        self.shell = Shell::Restarting(rel);
+                        Some((msg, false))
+                    }
+                    Err(e) => {
+                        self.shell = Shell::Failed(e.clone(), Some(rel));
+                        Some((tr!("update.failed", error = e), true))
+                    }
+                }
+            }
+            ExtEvent::AppUpdates { found, failed } => {
+                self.app_checking = false;
+                self.app_updates = found;
+                if failed {
+                    self.quiet_failed = true; // retried like the extensions
+                }
+                None
+            }
+            ExtEvent::AppUpdated { id, result } => {
+                self.app_updating.retain(|u| *u != id);
+                let name = self.app_name(&id);
+                match result {
+                    Ok(()) => {
+                        self.app_updates.retain(|(i, _)| *i != id);
+                        Some((tr!("system.updated", name = name), false))
+                    }
+                    Err(e) => Some((tr!("system.update_failed", name = name, error = e), true)),
+                }
+            }
             ExtEvent::SystemInstalled { id, result } => {
                 let b = self.builtin.iter_mut().find(|b| b.app.id == id)?;
                 b.installing = false;
@@ -1097,7 +1613,7 @@ impl SettingsPage {
                     n => tr!("menu.web_tiles", n = n, names = shown.join(", ")),
                 };
                 let missing: Vec<&str> =
-                    self.builtin.iter().filter(|b| b.found.is_none() && !b.in_config).map(|b| b.app.name).collect();
+                    self.builtin.iter().filter(|b| b.found.is_none()).map(|b| b.app.name).collect();
                 if !missing.is_empty() {
                     sys_detail.push_str(&format!(" · {}", tr!("menu.system_not_installed", names = missing.join(", "))));
                 }
@@ -1110,11 +1626,24 @@ impl SettingsPage {
                             &tr!("menu.display_detail", layout = layout_label(self.layout).to_lowercase()),
                         ),
                         Page::Language => Item::button(&tr!("language.title"), &language.clone().unwrap_or(current.clone())),
+                        Page::Resolution => Item::button(&tr!("resolution.title"), &self.resolution_detail()),
+                        Page::Update => {
+                            let mut item = Item::button(&tr!("update.title"), &shorten(&self.shell_summary(), 90));
+                            item.dot = matches!(self.shell, Shell::Available(_));
+                            item
+                        }
                         Page::WebApps => Item::button(&tr!("web.title"), &shorten(&web_detail, 90)),
-                        Page::SystemApps => Item::button(&tr!("system.title"), &shorten(&sys_detail, 90)),
+                        Page::SystemApps => {
+                            let mut item = Item::button(&tr!("system.title"), &shorten(&sys_detail, 90));
+                            if let n @ 1.. = self.app_updates.len() {
+                                item.detail = shorten(&tr!("menu.ext_updates", n = n, detail = sys_detail), 90);
+                                item.dot = true;
+                            }
+                            item
+                        }
                         _ => {
                             let mut item = Item::button(&tr!("ext.title"), &shorten(&ext_detail, 90));
-                            if let n @ 1.. = self.updates() {
+                            if let n @ 1.. = self.ext_updates() {
                                 item.detail = shorten(&tr!("menu.ext_updates", n = n, detail = ext_detail), 90);
                                 item.dot = true;
                             }
@@ -1179,7 +1708,7 @@ impl SettingsPage {
                     let hidden = self.hidden.iter().any(|h| h == b.app.id);
                     let mut item = Item::new(b.app.name, String::new());
                     match &b.found {
-                        _ if b.in_config => {
+                        Some(_) if b.in_config => {
                             item.detail = tr!("system.in_config");
                         }
                         _ if b.installing => {
@@ -1230,6 +1759,9 @@ impl SettingsPage {
                             }
                         }
                     }
+                    if b.found.is_some() {
+                        self.mark_update(&mut item, b.app.id, row_focused, confirm);
+                    }
                     items.push(item);
                 }
                 let fixed = self.builtin.len();
@@ -1243,6 +1775,8 @@ impl SettingsPage {
                     } else if focused == fixed + i + 1 {
                         item.status = tr!("web.remove");
                     }
+                    let (focus, confirming) = (focused == fixed + i + 1, self.confirm_remove == Some(fixed + i));
+                    self.mark_update(&mut item, &a.id, focus, confirming);
                     items.push(item);
                 }
                 items
@@ -1272,6 +1806,8 @@ impl SettingsPage {
             }
             // Drawn as cards by draw_layout_cards().
             Page::Display => Vec::new(),
+            Page::Resolution => self.resolution_items(),
+            Page::Update => self.update_items(focused == 0),
             Page::Language => {
                 let current = crate::i18n::current();
                 let mut items: Vec<Item> = crate::i18n::available()
@@ -1490,6 +2026,9 @@ impl SettingsPage {
                 clicked = Some(idx);
             }
         }
+        if page == Page::Update {
+            self.draw_update_panel(p, g, t);
+        }
         if items.len() > VISIBLE_ROWS {
             let pos = format!("{} / {}", focus + 1, items.len());
             text(p, g.p(LEFT + WIDTH, LIST_Y - 14.0), &pos, g.s(17.0), false, theme::MUTED, Align2::RIGHT_BOTTOM, 0.0);
@@ -1567,6 +2106,98 @@ impl SettingsPage {
             }
         }
         clicked
+    }
+
+    /// Under the Software update row: the versions, the progress bar while
+    /// updating, and what's new in the release.
+    fn draw_update_panel(&self, p: &Painter, g: &Grid, t: f32) {
+        // Ends above the footer line (y 600).
+        let (x, y, w, h) = (LEFT, LIST_Y + ROW_H + 18.0, WIDTH, 252.0);
+        item_frame(p, g, g.r(x, y, w, h), 0.0, Color32::from_rgb(0x12, 0x22, 0x33));
+        let (left, right) = (x + 28.0, x + w - 28.0);
+        let small = |at: (f32, f32), s: &str, color| {
+            text(p, g.p(at.0, at.1), s, g.s(16.0), false, color, Align2::LEFT_BOTTOM, 0.0);
+        };
+
+        // Versions: installed, latest.
+        let current = selfupdate::current_label(self.installed.as_deref());
+        let rel = match &self.shell {
+            Shell::Available(r)
+            | Shell::Downloading(r, _)
+            | Shell::Installing(r)
+            | Shell::Restarting(r)
+            | Shell::Failed(_, Some(r)) => Some(r),
+            _ => None,
+        };
+        let latest = match (&self.shell, rel) {
+            (_, Some(r)) => r.version.clone(),
+            (Shell::UpToDate, None) => current.clone(),
+            (Shell::Checking, None) => tr!("update.checking"),
+            _ => "—".to_string(),
+        };
+        small((left, y + 30.0), &tr!("update.installed_label"), theme::MUTED);
+        text(p, g.p(left, y + 62.0), &current, g.s(26.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
+        small((left + 300.0, y + 30.0), &tr!("update.latest_label"), theme::MUTED);
+        let latest_color = if rel.is_some() { theme::UPDATE } else { theme::TEXT };
+        text(p, g.p(left + 300.0, y + 62.0), &latest, g.s(26.0), true, latest_color, Align2::LEFT_BOTTOM, 0.0);
+        if let Some(r) = rel.filter(|r| !r.date.is_empty()) {
+            small((left + 600.0, y + 30.0), &tr!("update.date_label"), theme::MUTED);
+            text(p, g.p(left + 600.0, y + 62.0), &r.date, g.s(26.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
+        }
+
+        // Progress bar: the download, then installing (indeterminate).
+        let bar_y = y + 106.0;
+        let progress = match &self.shell {
+            Shell::Downloading(r, done) => Some((tr!("update.downloading"), Some((*done, r.size)))),
+            Shell::Installing(_) => Some((tr!("update.installing"), None)),
+            Shell::Restarting(r) => Some((tr!("update.restarting"), Some((r.size, r.size)))),
+            _ => None,
+        };
+        if let Some((stage, bytes)) = progress {
+            text(p, g.p(left, bar_y - 8.0), &stage, g.s(18.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
+            if let Some((done, total)) = bytes {
+                let label = format!("{} · {} %", tr!("update.mb", done = mb(done), total = mb(total)), percent(done, total));
+                text(p, g.p(right, bar_y - 8.0), &label, g.s(16.0), false, theme::MUTED, Align2::RIGHT_BOTTOM, 0.0);
+            }
+            let track = g.r(left, bar_y, right - left, 18.0);
+            p.rect_filled(track, Rounding::same(g.s(9.0)), Color32::from_rgb(0x0c, 0x16, 0x24));
+            let round = Rounding::same(g.s(9.0));
+            match bytes {
+                Some((done, total)) => {
+                    let frac = if total == 0 { 0.0 } else { (done as f32 / total as f32).clamp(0.0, 1.0) };
+                    if frac > 0.0 {
+                        let fill = g.r(left, bar_y, ((right - left) * frac).max(18.0), 18.0);
+                        p.rect_filled(fill, round, theme::FOCUS);
+                    }
+                }
+                None => {
+                    // A segment sliding back and forth: apt gives no progress.
+                    let seg = (right - left) * 0.3;
+                    let k = ((t * 1.4).sin() + 1.0) / 2.0;
+                    p.rect_filled(g.r(left + (right - left - seg) * k, bar_y, seg, 18.0), round, theme::FOCUS);
+                }
+            }
+            small((left, bar_y + 46.0), &tr!("update.restart_note"), theme::MUTED);
+        } else {
+            let (msg, color) = match &self.shell {
+                Shell::Idle => (tr!("update.not_checked"), theme::MUTED),
+                Shell::Checking => (tr!("update.checking"), theme::MUTED),
+                Shell::UpToDate => (tr!("update.latest_msg"), theme::FOCUS),
+                Shell::Available(_) => (tr!("update.available_msg"), theme::UPDATE),
+                Shell::Failed(e, _) => (shorten(e, 120), theme::ERROR),
+                _ => (String::new(), theme::MUTED),
+            };
+            text(p, g.p(left, bar_y + 8.0), &msg, g.s(18.0), true, color, Align2::LEFT_BOTTOM, 0.0);
+        }
+
+        // What's new: the first lines of the release notes.
+        if let Some(r) = rel.filter(|r| !r.notes.is_empty()) {
+            let top = bar_y + 72.0;
+            small((left, top), &tr!("update.notes"), theme::MUTED);
+            for (n, line) in notes_lines(&r.notes, 3).iter().enumerate() {
+                small((left, top + 22.0 * (n + 1) as f32), &shorten(line, 120), theme::TEXT);
+            }
+        }
     }
 
     fn draw_field(&mut self, ui: &mut egui::Ui, p: &Painter, g: &Grid, rect: Rect, focused: bool, t: f32) {
@@ -1711,6 +2342,45 @@ fn item_frame(p: &Painter, g: &Grid, rect: Rect, t: f32, fill: Color32) {
     p.rect(rect, radius, fill, stroke);
 }
 
+/// "3.2 MB · released on 2026-12-04".
+fn release_detail(r: &selfupdate::Release) -> String {
+    let size = format!("{} MB", mb(r.size));
+    if r.date.is_empty() {
+        size
+    } else {
+        tr!("update.install_detail", size = size, date = r.date)
+    }
+}
+
+/// Bytes as megabytes, one decimal: "3.2".
+fn mb(bytes: u64) -> String {
+    format!("{:.1}", bytes as f64 / 1_000_000.0)
+}
+
+fn percent(done: u64, total: u64) -> u64 {
+    if total == 0 {
+        0
+    } else {
+        (done.min(total) * 100) / total
+    }
+}
+
+/// Up to `max` lines of release notes (Markdown), as plain text, without
+/// the headings.
+fn notes_lines(notes: &str, max: usize) -> Vec<String> {
+    notes
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| l.replace("**", ""))
+        .map(|l| match l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")) {
+            Some(rest) => format!("• {rest}"),
+            None => l,
+        })
+        .take(max)
+        .collect()
+}
+
 fn shorten(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
@@ -1743,7 +2413,18 @@ mod tests {
             AppEntry::from_raw(r, 0).unwrap()
         };
         let apps = [tile("Navigateur", "browser", vec![]), tile("Vidéo", "webapp", vec!["ubol".into()])];
-        (SettingsPage::open(&dir, &[src("ubol"), src("absent")], &apps, &apps, &Saved::default(), Layout::Row), dir)
+        let mut p = SettingsPage::open(&dir, &[src("ubol"), src("absent")], &apps, &apps, &Saved::default(), Layout::Row);
+        p.screen = None; // not the screen of the machine running the tests
+        p.installed = Some("0.1.0-1".into()); // nor its convergence package
+        for b in &mut p.builtin {
+            b.found = None; // nor its programs (no update check against them)
+        }
+        (p, dir)
+    }
+
+    /// Position of `page` in the menu.
+    fn at(page: Page) -> usize {
+        MENU.iter().position(|p| *p == page).unwrap()
     }
 
     fn rel(v: &str) -> Release {
@@ -1761,7 +2442,7 @@ mod tests {
         let (tx, ctx) = ctx();
         assert_eq!(p.titles().0, ["Settings"], "tests run in English");
         assert_eq!(p.back_label(), "Back to home");
-        p.set_focus(4);
+        p.set_focus(at(Page::Extensions));
         p.action(UiAction::Activate, &tx, &ctx);
         assert_eq!(p.page, Page::Extensions);
         assert_eq!(p.titles().0, ["Settings", "Extensions"]);
@@ -1805,6 +2486,149 @@ mod tests {
     }
 
     #[test]
+    fn resolution_trial_keep_and_revert() {
+        let (mut p, dir) = page("resolution");
+        let (tx, ctx) = ctx();
+        let mode = |w: u32, h: u32, rate: f64| Mode { name: format!("{w}x{h}"), width: w, height: h, rate };
+        display::FAKE.with(|f| {
+            *f.borrow_mut() = Some(display::Output {
+                name: "HDMI-1".into(),
+                modes: vec![mode(3840, 2160, 30.0), mode(1920, 1080, 59.94)],
+                native: Some(0),
+                current: Some(1),
+            })
+        });
+        p.screen = display::output();
+        assert_eq!(p.items(0)[at(Page::Resolution)].detail, "1920 × 1080");
+        p.set_focus(at(Page::Resolution));
+        p.action(UiAction::Activate, &tx, &ctx);
+        assert_eq!((p.page, p.focus()), (Page::Resolution, 1), "starts on the mode in use");
+        let items = p.items(1);
+        assert_eq!((items[0].detail.as_str(), items[1].detail.as_str()), ("30 Hz · native", "59.94 Hz"));
+        assert_eq!(items[1].status, "Active");
+
+        // A: switched, waiting to be kept; A again keeps it (native: saved as "").
+        p.set_focus(0);
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::ScreenChanged(None)));
+        assert_eq!(p.screen.as_ref().unwrap().current, Some(0));
+        assert!(p.items(0)[0].status.starts_with("A: keep · back in "));
+        match p.action(UiAction::Activate, &tx, &ctx) {
+            Outcome::SaveResolution(key, msg) => assert_eq!((key.as_str(), msg.as_str()), ("", "Resolution kept: 3840 × 2160")),
+            _ => panic!("kept"),
+        }
+        assert!(p.trial.is_none());
+
+        // Not kept in time: switched back.
+        p.set_focus(1);
+        p.action(UiAction::Activate, &tx, &ctx);
+        assert!(p.tick().is_none(), "still waiting");
+        p.trial.as_mut().unwrap().until = Instant::now() - Duration::from_secs(1);
+        match p.tick() {
+            Some(Outcome::ScreenChanged(Some((msg, false)))) => assert_eq!(msg, "Back to 3840 × 2160"),
+            _ => panic!("switched back"),
+        }
+        assert_eq!(p.screen.as_ref().unwrap().current, Some(0));
+
+        // A on the mode in use: just saved.
+        p.set_focus(0);
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::SaveResolution(k, m) if k.is_empty() && m.is_empty()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shell_update_check_download_install_restart() {
+        let (mut p, dir) = page("shellupdate");
+        let (tx, ctx) = ctx();
+        let release = selfupdate::Release {
+            version: "0.2.0-1".into(),
+            url: "https://example.org/convergence_0.2.0-1_amd64.deb".into(),
+            size: 3_000_000,
+            sha256: "ab".into(),
+            date: "2027-01-10".into(),
+            notes: "## Changes\n- Faster\n* **Bold** item".into(),
+        };
+        assert_eq!(p.items(0)[at(Page::Update)].detail, "Version 0.1.0-1");
+
+        // Opening the page looks for a release.
+        p.set_focus(at(Page::Update));
+        p.action(UiAction::Activate, &tx, &ctx);
+        assert_eq!(p.page, Page::Update);
+        assert!(matches!(p.shell, Shell::Checking) && p.busy());
+        assert!(p.on_event(ExtEvent::ShellRelease(Ok(None)), &tx, &ctx).is_none());
+        assert!(matches!(p.shell, Shell::UpToDate));
+        assert!(p.items(0)[0].check);
+
+        // A checks again; a release is found.
+        p.action(UiAction::Activate, &tx, &ctx);
+        p.on_event(ExtEvent::ShellRelease(Ok(Some(release.clone()))), &tx, &ctx);
+        let row = &p.items(0)[0];
+        assert_eq!((row.title.as_str(), row.status.as_str(), row.dot), ("Update to 0.2.0-1", "A: update", true));
+        assert_eq!(row.detail, "3.0 MB · released on 2027-01-10");
+        assert_eq!(p.updates(), 1, "a dot on the Settings tile");
+
+        // A: download, with progress, then install.
+        p.action(UiAction::Activate, &tx, &ctx);
+        assert!(matches!(p.shell, Shell::Downloading(_, 0)));
+        p.on_event(ExtEvent::ShellProgress(1_500_000), &tx, &ctx);
+        assert_eq!(p.shell_summary(), "Downloading version 0.2.0-1… 50 %");
+        p.action(UiAction::Activate, &tx, &ctx); // busy: nothing starts again
+        assert!(matches!(p.shell, Shell::Downloading(_, 1_500_000)));
+        p.on_event(ExtEvent::ShellInstalling, &tx, &ctx);
+        assert!(matches!(p.shell, Shell::Installing(_)));
+
+        // A failure can be retried.
+        let msg = p.on_event(ExtEvent::ShellInstalled(Err("pkexec: cancelled".into())), &tx, &ctx);
+        assert_eq!(msg, Some(("Update failed: pkexec: cancelled".to_string(), true)));
+        assert_eq!(p.items(0)[0].title, "Try again: update to 0.2.0-1");
+        p.action(UiAction::Activate, &tx, &ctx);
+        assert!(matches!(p.shell, Shell::Downloading(..)));
+
+        // Leaving Settings and coming back: the update goes on.
+        let mut again = page("shellupdate2").0;
+        again.carry_over(&p);
+        assert!(matches!(again.shell, Shell::Downloading(..)));
+
+        // Installed: "Restarting…", then the launcher is asked to restart.
+        let msg = p.on_event(ExtEvent::ShellInstalled(Ok(())), &tx, &ctx);
+        assert_eq!(msg, Some(("Convergence 0.2.0-1 installed: restarting".to_string(), false)));
+        assert!(selfupdate::RESTART.swap(false, std::sync::atomic::Ordering::SeqCst));
+        assert!(matches!(p.shell, Shell::Restarting(_)) && p.busy());
+        assert!(p.tick().is_none(), "not right away");
+        p.restart_at = Some(Instant::now());
+        assert!(matches!(p.tick(), Some(Outcome::Restart)));
+        assert!(p.tick().is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn shell_update_quiet_check() {
+        let (mut p, dir) = page("shellquiet");
+        let (tx, ctx) = ctx();
+        p.check_updates_quietly(&tx, &ctx);
+        assert!(matches!(p.shell, Shell::Checking));
+        // Offline at start-up: no message, tried again later.
+        assert!(p.on_event(ExtEvent::ShellRelease(Err("offline".into())), &tx, &ctx).is_none());
+        assert!(matches!(p.shell, Shell::Idle));
+        p.quiet.clear(); // the extension checks (their workers don't run in tests)
+        assert!(p.take_quiet_failure());
+        // A failed check by hand shows its error.
+        p.go(Page::Update);
+        p.action(UiAction::Activate, &tx, &ctx);
+        p.on_event(ExtEvent::ShellRelease(Err("no network".into())), &tx, &ctx);
+        assert_eq!(p.shell_summary(), "no network");
+        assert_eq!(p.items(0)[0].status, "A: check");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn release_notes_as_plain_lines() {
+        let lines = notes_lines("## Changes\n\n- Faster\n* **Bold** item\nMore", 3);
+        assert_eq!(lines, ["• Faster", "• Bold item", "More"]);
+        assert_eq!((percent(5, 0), percent(1, 3), percent(9, 3)), (0, 33, 100));
+        assert_eq!(mb(3_163_144), "3.2");
+    }
+
+    #[test]
     fn layout_setting() {
         let (mut p, dir) = page("layout");
         let (tx, ctx) = ctx();
@@ -1827,8 +2651,8 @@ mod tests {
     fn language_page() {
         let (mut p, dir) = page("language");
         let (tx, ctx) = ctx();
-        assert_eq!(p.items(0)[1].detail, "English", "menu shows the language in use");
-        p.set_focus(1);
+        assert_eq!(p.items(0)[at(Page::Language)].detail, "English", "menu shows the language in use");
+        p.set_focus(at(Page::Language));
         p.action(UiAction::Activate, &tx, &ctx);
         assert_eq!(p.page, Page::Language);
         assert_eq!(p.titles().0, ["Settings", "Language"]);
@@ -1859,11 +2683,11 @@ mod tests {
     fn system_apps_install_hide_and_add() {
         let (mut p, dir) = page("system");
         let (tx, ctx) = ctx();
-        p.set_focus(2);
+        p.set_focus(at(Page::SystemApps));
         p.action(UiAction::Activate, &tx, &ctx);
         assert_eq!(p.page, Page::SystemApps);
         assert_eq!(p.titles().0, ["Settings", "System apps"]);
-        assert_eq!(p.len(), 2, "add button + Steam");
+        assert_eq!(p.len(), 3, "add button + Steam + Kodi");
         // Whatever this computer has: Steam not installed, Flatpak available.
         // (In tests, worker() drops the job: nothing is ever installed.)
         p.builtin[0].found = None;
@@ -1918,8 +2742,9 @@ mod tests {
         let Outcome::WebApps(saved, msg) = p.submit_sys_field() else { panic!("not added") };
         assert_eq!(msg, "“GIMP” added to the home screen.");
         assert_eq!((saved.system[0].id.as_str(), saved.system[0].command.clone()), ("sys-gimp", vec!["gimp".to_string()]));
-        assert_eq!((p.page, p.focus()), (Page::SystemApps, 2), "on the new row");
-        assert_eq!(p.items(2)[2].detail, "gimp · added here");
+        let row = 1 + p.builtin.len();
+        assert_eq!((p.page, p.focus()), (Page::SystemApps, row), "on the new row");
+        assert_eq!(p.items(row)[row].detail, "gimp · added here");
         // Twice: already on the home screen.
         p.go(Page::AddSystem);
         p.sys_field = "GIMP".into();
@@ -1928,18 +2753,69 @@ mod tests {
         assert!(matches!(p.submit_sys_field(), Outcome::Toast(_, true)));
         // Removed after A twice.
         p.go(Page::SystemApps);
-        p.set_focus(2);
+        p.set_focus(row);
         p.action(UiAction::Activate, &tx, &ctx);
         let Outcome::WebApps(saved, _) = p.action(UiAction::Activate, &tx, &ctx) else { panic!("not removed") };
         assert!(saved.system.is_empty());
+
+        // Kodi: config.toml has a tile for it, but it isn't installed: it
+        // can be installed here all the same.
+        assert_eq!(p.builtin[1].app.id, "kodi");
+        p.builtin[1].in_config = true;
+        p.builtin[1].found = None;
+        p.installer = Some(Installer::Flatpak);
+        p.set_focus(2);
+        assert_eq!(p.items(2)[2].status, "A: install");
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Stay));
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Toast(_, false)));
+        assert!(p.builtin[1].installing);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn system_app_updates_dots_and_update() {
+        let (mut p, dir) = page("app-updates");
+        let (tx, ctx) = ctx();
+        p.builtin[0].found = Some(Found::Program("/usr/games/steam".into()));
+        // What the start-up check found (Flatpak / apt).
+        let found = vec![("steam".to_string(), UpdateSource::Apt("steam-installer".into()))];
+        assert!(p.on_event(ExtEvent::AppUpdates { found, failed: false }, &tx, &ctx).is_none(), "quiet");
+        assert_eq!(p.updates(), 1, "the Settings tile shows it");
+        let menu = p.items(0);
+        assert!(menu[at(Page::SystemApps)].dot && menu[at(Page::SystemApps)].detail.starts_with("1 update available"));
+        assert!(!menu[at(Page::Extensions)].dot, "not an extension update");
+
+        p.set_focus(at(Page::SystemApps));
+        p.action(UiAction::Activate, &tx, &ctx);
+        assert!(p.items(0)[1].dot);
+        assert_eq!(p.items(0)[1].status, "Update available");
+        p.set_focus(1);
+        assert_eq!(p.items(1)[1].status, "A: update");
+        // A updates (instead of hiding the tile).
+        match p.action(UiAction::Activate, &tx, &ctx) {
+            Outcome::Toast(msg, false) => assert_eq!(msg, "Updating Steam…"),
+            _ => panic!("update started"),
+        }
+        assert_eq!(p.items(1)[1].status, "Updating…");
+        assert!(p.busy());
+        let msg = p.on_event(ExtEvent::AppUpdated { id: "steam".into(), result: Ok(()) }, &tx, &ctx);
+        assert_eq!(msg, Some(("Steam is up to date".into(), false)));
+        assert_eq!(p.updates(), 0);
+        // Kept when Settings is rebuilt (like extension updates).
+        p.app_updates = vec![("steam".to_string(), UpdateSource::Apt("steam-installer".into()))];
+        let (mut fresh, dir2) = page("app-updates-2");
+        fresh.builtin[0].found = Some(Found::Program("/usr/games/steam".into()));
+        fresh.carry_over(&p);
+        assert_eq!(fresh.updates(), 1);
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir2).unwrap();
     }
 
     #[test]
     fn web_apps_add_and_remove() {
         let (mut p, dir) = page("web");
         let (tx, ctx) = ctx();
-        p.set_focus(3);
+        p.set_focus(at(Page::WebApps));
         p.action(UiAction::Activate, &tx, &ctx);
         assert_eq!(p.page, Page::WebApps);
         assert_eq!(p.len(), 2, "add button + the configured web app");
@@ -2029,6 +2905,7 @@ mod tests {
         let (tx, ctx) = ctx();
         p.check_updates_quietly(&tx, &ctx);
         assert_eq!(p.quiet, ["ubol"], "only installed extensions with a source");
+        p.on_event(ExtEvent::ShellRelease(Ok(None)), &tx, &ctx); // Convergence: up to date
         // Offline at boot: no message, nothing marked, retry possible.
         assert!(p.on_event(ExtEvent::Checked { id: "ubol".into(), result: Err("offline".into()), then_install: false }, &tx, &ctx).is_none());
         assert!(matches!(p.rows[0].status, Status::Idle));
@@ -2038,8 +2915,8 @@ mod tests {
         p.check_updates_quietly(&tx, &ctx);
         assert!(p.on_event(ExtEvent::Checked { id: "ubol".into(), result: Ok(rel("2.0")), then_install: false }, &tx, &ctx).is_none());
         assert_eq!(p.updates(), 1);
-        assert!(p.items(0)[4].dot, "Browser extensions");
-        assert!(p.items(0)[4].detail.starts_with("1 update available"));
+        assert!(p.items(0)[at(Page::Extensions)].dot, "Browser extensions");
+        assert!(p.items(0)[at(Page::Extensions)].detail.starts_with("1 update available"));
         p.go(Page::Extensions);
         assert_eq!(p.focus(), 2, "opens on the extension to update");
         assert!(p.items(0)[2].dot, "the extension's row");

@@ -12,9 +12,11 @@
 #[macro_use]
 mod i18n;
 mod config;
+mod display;
 mod extensions;
 mod gamepad;
 mod prefs;
+mod selfupdate;
 mod siteicon;
 mod hotkey;
 mod state;
@@ -122,6 +124,13 @@ fn main() -> ExitCode {
     let loaded = config::load(&config_path);
     let mut warnings = loaded.warnings;
     warnings.extend(language_warnings);
+    // The TV's resolution before the window opens (it covers the screen).
+    // Not in a window: that's a desktop's screen, not the TV's.
+    if !args.windowed {
+        if let Some(e) = display::startup(&prefs.resolution) {
+            warnings.push(tr!("resolution.failed", error = e));
+        }
+    }
     for w in &warnings {
         eprintln!("convergence: {w}");
     }
@@ -137,7 +146,7 @@ fn main() -> ExitCode {
     let webapps_path = paths::webapps_file();
     let (added, webapps_warning) = webapps::load(&webapps_path);
     warnings.extend(webapps_warning);
-    let (merged, merge_warnings) = webapps::merge(loaded.apps.clone(), &added, systemapps::installed_tiles(&loaded.apps));
+    let (merged, merge_warnings) = webapps::merge(systemapps::without_missing(&loaded.apps), &added, systemapps::installed_tiles(&loaded.apps));
     warnings.extend(merge_warnings);
     let needs_browser = merged.iter().any(|a| a.kind.uses_browser());
     if browser.is_none() && needs_browser {
@@ -192,9 +201,15 @@ fn main() -> ExitCode {
             let prefs = ui::PrefsFile { path: prefs_path, prefs };
             let config = ui::ConfigFile { path: config_path, apps };
             let webapps = ui::WebAppsFile { path: webapps_path, saved: added };
-            Ok(Box::new(ui::LauncherApp::new(labels, config, webapps, browser, ext, prefs, shared_for_ui, tx, rx, warnings)))
+            Ok(Box::new(
+                ui::LauncherApp::new(labels, config, webapps, browser, ext, prefs, shared_for_ui, tx, rx, warnings)
+                    .fill_screen(!args.windowed),
+            ))
         }),
     );
+    if selfupdate::RESTART.load(std::sync::atomic::Ordering::SeqCst) {
+        restart();
+    }
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -202,4 +217,15 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// After an update: replace this process with the new version, same
+/// arguments. Only returns if that failed; the session script then starts
+/// the shell again (it restarts it after a failure exit).
+fn restart() {
+    use std::os::unix::process::CommandExt;
+    let program = selfupdate::restart_program();
+    let err = std::process::Command::new(&program).args(std::env::args_os().skip(1)).exec();
+    eprintln!("convergence: can't restart {}: {err}", program.display());
+    std::process::exit(1);
 }

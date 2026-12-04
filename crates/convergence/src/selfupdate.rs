@@ -158,7 +158,7 @@ pub fn download(rel: &Release, dir: &Path, progress: impl Fn(u64)) -> Result<Pat
     Ok(file)
 }
 
-fn sha256(file: &Path) -> Result<String, String> {
+pub(crate) fn sha256(file: &Path) -> Result<String, String> {
     let out = Command::new("sha256sum")
         .arg(file)
         .output()

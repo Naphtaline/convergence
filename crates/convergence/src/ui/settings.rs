@@ -12,6 +12,8 @@
 //! ├─ Web apps: every web app tile; added ones can be removed,
 //! │  config.toml ones hidden / shown again
 //! │  └─ Add: one field — a link, optionally after a name
+//! ├─ Spotify Connect: the TV as a Spotify device for phones while no app
+//! │  is open (spotifyd, downloaded on demand), on / off
 //! ├─ Browser extensions: check for updates, installed extensions
 //! │  └─ Add: one field — a name searches the Chrome Web Store,
 //! │     a link / id / GitHub "owner/repo" installs directly
@@ -39,6 +41,7 @@ use super::{spinner, text, InputKind};
 use crate::display::{self, Mode};
 use crate::extensions::{self, Extension, Installed, Release, SearchResult, Source, UserInput};
 use crate::selfupdate;
+use crate::spotify;
 use crate::state::UiEvent;
 use crate::systemapps::{self, DesktopApp, Found, Installer, SystemApp, UpdateSource, UserSystemApp};
 use crate::webapps::{self, Saved, UserWebApp};
@@ -80,6 +83,37 @@ pub enum ExtEvent {
     ShellInstalling,
     /// The update is installed (the shell then restarts).
     ShellInstalled(Result<(), String>),
+    /// spotifyd downloaded: the version installed, None if already the latest.
+    Spotify(Result<Option<String>, String>),
+}
+
+/// Settings › Spotify Connect (see [`crate::spotify`]).
+struct SpotifyState {
+    enabled: bool,
+    /// What phones list (the room's name).
+    name: String,
+    dir: PathBuf,
+    program: Option<PathBuf>,
+    /// Installed from here (None: not, or a spotifyd of the system).
+    version: Option<String>,
+    /// Downloading; `true`: turn it on once installed.
+    busy: Option<bool>,
+    error: Option<String>,
+}
+
+impl SpotifyState {
+    fn new(dir: PathBuf) -> SpotifyState {
+        let mut s =
+            SpotifyState { enabled: false, name: String::new(), dir, program: None, version: None, busy: None, error: None };
+        s.refresh();
+        s
+    }
+
+    /// Installed or removed meanwhile?
+    fn refresh(&mut self) {
+        self.program = spotify::find(&self.dir);
+        self.version = spotify::installed_version(&self.dir);
+    }
 }
 
 /// Settings › Software update.
@@ -160,15 +194,17 @@ enum Page {
     AddSystem = 9,
     Resolution = 10,
     Update = 11,
+    Spotify = 12,
 }
 
 /// Menu entries, in order. The terminal comes after them (not a page).
-const MENU: [Page; 7] = [
+const MENU: [Page; 8] = [
     Page::Display,
     Page::Resolution,
     Page::Language,
     Page::SystemApps,
     Page::WebApps,
+    Page::Spotify,
     Page::Extensions,
     Page::Update,
 ];
@@ -239,7 +275,7 @@ impl Item {
 pub struct SettingsPage {
     page: Page,
     /// Focused item, per page.
-    focus: [usize; 12],
+    focus: [usize; 13],
     layout: Layout,
     /// Built-in system apps (Steam), installed or not.
     builtin: Vec<Builtin>,
@@ -306,6 +342,7 @@ pub struct SettingsPage {
     shell_quiet: bool,
     /// When to restart into the update just installed.
     restart_at: Option<Instant>,
+    spotify: SpotifyState,
 }
 
 /// What the launcher should do after a settings action.
@@ -329,6 +366,8 @@ pub enum Outcome {
     /// Convergence was updated: close, to start again as the new version
     /// (once no app is running).
     Restart,
+    /// Spotify Connect turned on / off: save it (and show this, if any).
+    SetSpotify(bool, String),
 }
 
 impl SettingsPage {
@@ -351,7 +390,7 @@ impl SettingsPage {
             .collect();
         SettingsPage {
             page: Page::Menu,
-            focus: [0; 12],
+            focus: [0; 13],
             layout,
             builtin: {
                 let keys = systemapps::keys_of(config_apps);
@@ -419,7 +458,14 @@ impl SettingsPage {
             shell: Shell::Idle,
             shell_quiet: false,
             restart_at: None,
+            spotify: SpotifyState::new(spotify::dir()),
         }
+    }
+
+    /// Spotify Connect's preference, and the name phones list.
+    pub fn set_spotify(&mut self, enabled: bool, name: &str) {
+        self.spotify.enabled = enabled;
+        self.spotify.name = name.to_string();
     }
 
     /// What a background result asks of the launcher (saving the tiles…).
@@ -692,6 +738,8 @@ impl SettingsPage {
         self.shell = old.shell.clone();
         self.shell_quiet = old.shell_quiet;
         self.restart_at = old.restart_at;
+        // A spotifyd download keeps going too.
+        self.spotify.busy = old.spotify.busy;
     }
 
     pub fn busy(&self) -> bool {
@@ -703,6 +751,7 @@ impl SettingsPage {
             || self.app_checking
             || !self.app_updating.is_empty()
             || self.shell.busy()
+            || self.spotify.busy.is_some()
     }
 
     /// Breadcrumb (after the shell's name), page title and subtitle.
@@ -715,6 +764,7 @@ impl SettingsPage {
                 (crumbs(&["settings.title", "resolution.title"]), "resolution.title", "resolution.subtitle")
             }
             Page::Update => (crumbs(&["settings.title", "update.title"]), "update.title", "update.subtitle"),
+            Page::Spotify => (crumbs(&["settings.title", "spotify.title"]), "spotify.title", "spotify.subtitle"),
             Page::Language => (crumbs(&["settings.title", "language.title"]), "language.title", "language.subtitle"),
             Page::AddLanguage => {
                 (crumbs(&["settings.title", "language.title", "common.add"]), "language.add_title", "language.add_subtitle")
@@ -783,6 +833,8 @@ impl SettingsPage {
             Page::Display => 2,
             Page::Resolution => self.screen.as_ref().map_or(1, |o| o.modes.len().max(1)),
             Page::Update => 1,
+            // On / off, then spotifyd's version if installed from here.
+            Page::Spotify => 1 + usize::from(self.spotify.version.is_some()),
             // The languages, then "Add a language…".
             Page::Language => crate::i18n::available().len() + 1,
             Page::AddLanguage => self.addable_languages().len(),
@@ -817,6 +869,9 @@ impl SettingsPage {
                 b.found = systemapps::find(b.app);
             }
             self.installer = systemapps::installer();
+        }
+        if page == Page::Spotify {
+            self.spotify.refresh();
         }
         if page == Page::AddSystem && self.desktop_apps.is_empty() {
             self.desktop_apps = systemapps::scan();
@@ -861,6 +916,7 @@ impl SettingsPage {
                     Page::Display
                     | Page::Resolution
                     | Page::Update
+                    | Page::Spotify
                     | Page::Language
                     | Page::Extensions
                     | Page::WebApps
@@ -1043,6 +1099,7 @@ impl SettingsPage {
                 _ => Outcome::Stay,
             },
             Page::Resolution => self.choose_resolution(idx),
+            Page::Spotify => self.activate_spotify(idx, tx, ctx),
             Page::Language => match crate::i18n::available().into_iter().nth(idx) {
                 Some((code, _)) if code != crate::i18n::current() => Outcome::SetLanguage(code),
                 Some(_) => Outcome::Stay,
@@ -1153,6 +1210,78 @@ impl SettingsPage {
                 self.activate_row(i, tx, ctx)
             }
         }
+    }
+
+    /// A on Spotify Connect: on / off (installing spotifyd first if needed);
+    /// A on spotifyd's version: look for a newer one.
+    fn activate_spotify(&mut self, idx: usize, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Outcome {
+        if self.spotify.busy.is_some() {
+            return Outcome::Stay;
+        }
+        if idx == 1 {
+            return self.install_spotify(false, tx, ctx);
+        }
+        self.spotify.refresh();
+        if self.spotify.program.is_none() {
+            return self.install_spotify(true, tx, ctx);
+        }
+        self.spotify.enabled = !self.spotify.enabled;
+        let msg = if self.spotify.enabled { tr!("spotify.on_toast", name = self.spotify.name) } else { tr!("spotify.off_toast") };
+        Outcome::SetSpotify(self.spotify.enabled, msg)
+    }
+
+    /// Download the latest spotifyd (unless it is the one installed), then
+    /// turn Spotify Connect on if `enable`.
+    fn install_spotify(&mut self, enable: bool, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Outcome {
+        self.spotify.busy = Some(enable);
+        self.spotify.error = None;
+        let (dir, installed, tx, ctx) = (self.spotify.dir.clone(), self.spotify.version.clone(), tx.clone(), ctx.clone());
+        worker(move || {
+            let result = spotify::latest().and_then(|rel| {
+                if installed.as_deref() == Some(rel.version.as_str()) {
+                    return Ok(None);
+                }
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                spotify::install(&dir, &rel).map(|()| Some(rel.version))
+            });
+            let _ = tx.send(UiEvent::Extension(ExtEvent::Spotify(result)));
+            ctx.request_repaint();
+        });
+        Outcome::Toast(tr!("spotify.installing_toast"), false)
+    }
+
+    fn spotify_items(&self, focused: usize) -> Vec<Item> {
+        let s = &self.spotify;
+        let mut item = Item::new(tr!("spotify.title"), String::new());
+        if s.busy.is_some() {
+            item.detail = tr!("spotify.installing_detail");
+            item.status = tr!("spotify.installing");
+            item.busy = true;
+        } else if s.program.is_none() {
+            item.detail = match &s.error {
+                Some(e) => shorten(&tr!("spotify.install_failed", error = e), 110),
+                None => tr!("spotify.not_installed_detail"),
+            };
+            item.status = tr!("spotify.a_install");
+            item.color = theme::FOCUS;
+        } else if s.enabled {
+            item.detail = tr!("spotify.on_detail", name = s.name);
+            item.status = if focused == 0 { tr!("spotify.a_off") } else { tr!("spotify.on") };
+            item.color = theme::FOCUS;
+            item.check = focused != 0;
+        } else {
+            item.detail = tr!("spotify.off_detail");
+            item.status = if focused == 0 { tr!("spotify.a_on") } else { tr!("spotify.off") };
+        }
+        let mut items = vec![item];
+        if let Some(v) = &s.version {
+            let mut item = Item::new(tr!("spotify.version_title", version = v), tr!("spotify.version_detail"));
+            if focused == 1 && s.busy.is_none() {
+                item.status = tr!("spotify.a_check");
+            }
+            items.push(item);
+        }
+        items
     }
 
     fn activate_row(&mut self, i: usize, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Outcome {
@@ -1527,6 +1656,26 @@ impl SettingsPage {
                     Err(e) => Some((tr!("system.update_failed", name = name, error = e), true)),
                 }
             }
+            ExtEvent::Spotify(result) => {
+                let enable = self.spotify.busy.take().unwrap_or(false);
+                self.spotify.refresh();
+                match result {
+                    Err(e) => {
+                        self.spotify.error = Some(e.clone());
+                        Some((tr!("spotify.install_failed", error = e), true))
+                    }
+                    Ok(_) if enable && self.spotify.program.is_some() => {
+                        self.spotify.enabled = true;
+                        self.outcome = Some(Outcome::SetSpotify(true, String::new()));
+                        Some((tr!("spotify.on_toast", name = self.spotify.name), false))
+                    }
+                    Ok(Some(v)) => Some((tr!("spotify.updated_toast", version = v), false)),
+                    Ok(None) => {
+                        let v = self.spotify.version.clone().unwrap_or_default();
+                        Some((tr!("spotify.up_to_date_toast", version = v), false))
+                    }
+                }
+            }
             ExtEvent::SystemInstalled { id, result } => {
                 let b = self.builtin.iter_mut().find(|b| b.app.id == id)?;
                 b.installing = false;
@@ -1667,6 +1816,14 @@ impl SettingsPage {
                             item
                         }
                         Page::WebApps => Item::button(&tr!("web.title"), &shorten(&web_detail, 90)),
+                        Page::Spotify => {
+                            let detail = if self.spotify.enabled && self.spotify.program.is_some() {
+                                tr!("spotify.menu_on", name = self.spotify.name)
+                            } else {
+                                tr!("spotify.menu_off")
+                            };
+                            Item::button(&tr!("spotify.title"), &shorten(&detail, 90))
+                        }
                         Page::SystemApps => {
                             let mut item = Item::button(&tr!("system.title"), &shorten(&sys_detail, 90));
                             if let n @ 1.. = self.app_updates.len() {
@@ -1866,6 +2023,7 @@ impl SettingsPage {
             Page::Display => Vec::new(),
             Page::Resolution => self.resolution_items(),
             Page::Update => self.update_items(focused == 0),
+            Page::Spotify => self.spotify_items(focused),
             Page::Language => {
                 let current = crate::i18n::current();
                 let mut items: Vec<Item> = crate::i18n::available()
@@ -2735,6 +2893,56 @@ mod tests {
         p.action(UiAction::Back, &tx, &ctx);
         assert_eq!(p.page, Page::Menu);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn spotify_connect_install_toggle_update() {
+        let (mut p, dir) = page("spotify");
+        let (tx, ctx) = ctx();
+        p.spotify = SpotifyState::new(dir.join("spotifyd"));
+        p.set_spotify(false, "Salon");
+        let program = std::env::var_os("PATH").and_then(|v| convergence_core::launch::find_in_path("spotifyd", Some(&v)));
+        if program.is_some() {
+            return; // a spotifyd of this machine would be used: not this test's case
+        }
+        p.go(MENU[at(Page::Spotify)]);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p.items(0)[0].status, "A: install");
+        // Not installed: A downloads it (no worker in tests), then turns it on.
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Toast(_, false)));
+        assert!(p.busy() && p.items(0)[0].busy);
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Stay), "busy");
+        let msg = p.on_event(ExtEvent::Spotify(Err("offline".into())), &tx, &ctx);
+        assert_eq!(msg, Some(("Can't install spotifyd: offline".into(), true)));
+        assert!(!p.spotify.enabled && p.items(0)[0].detail.contains("offline"));
+        // Installed (the worker put the program in place).
+        p.action(UiAction::Activate, &tx, &ctx);
+        let sd = dir.join("spotifyd");
+        fs::create_dir_all(&sd).unwrap();
+        fs::write(sd.join("spotifyd"), "#!/bin/sh\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(sd.join("spotifyd"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(sd.join("version"), "0.4.2").unwrap();
+        let msg = p.on_event(ExtEvent::Spotify(Ok(Some("0.4.2".into()))), &tx, &ctx).unwrap();
+        assert!(msg.0.contains("“Salon”"), "{msg:?}");
+        assert!(matches!(p.take_outcome(), Some(Outcome::SetSpotify(true, _))));
+        assert!(p.spotify.enabled);
+        assert_eq!(p.len(), 2, "on / off + spotifyd's version");
+        assert_eq!(p.items(1)[1].title, "spotifyd 0.4.2");
+        // A turns it off, A again on.
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::SetSpotify(false, _)));
+        assert_eq!(p.items(0)[0].status, "A: turn on");
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::SetSpotify(true, _)));
+        // The version row looks for an update: none newer.
+        p.action(UiAction::Move(Dir::Down), &tx, &ctx);
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Toast(_, false)));
+        let msg = p.on_event(ExtEvent::Spotify(Ok(None)), &tx, &ctx);
+        assert_eq!(msg, Some(("spotifyd is up to date (0.4.2).".into(), false)));
+        assert!(p.spotify.enabled, "still on");
+        // The menu says it.
+        p.action(UiAction::Back, &tx, &ctx);
+        assert_eq!(p.items(0)[at(Page::Spotify)].detail, "On · “Salon” in Spotify › Devices");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

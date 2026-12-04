@@ -161,6 +161,8 @@ pub struct LauncherApp {
     fill_tries: u32,
     /// Convergence was updated: close (to restart) once no app runs.
     restart: bool,
+    /// Spotify Connect receiver: runs while on and no app is open.
+    spotify: crate::spotify::Receiver,
 }
 
 /// See [`LauncherApp::following`].
@@ -200,7 +202,9 @@ impl LauncherApp {
         let system = crate::systemapps::installed_tiles(&config_apps);
         let (apps, _) = crate::webapps::merge(crate::systemapps::without_missing(&config_apps), &webapps.saved, system);
         let carousel = Carousel::new(apps.len()).with_layout(prefs.prefs.layout());
+        let spotify = crate::spotify::Receiver::new(crate::spotify::dir(), &labels.room);
         LauncherApp {
+            spotify,
             labels,
             ext,
             prefs,
@@ -327,6 +331,14 @@ impl LauncherApp {
             }
             Outcome::Launch(app) => self.launch_extra(ctx, app),
             Outcome::Restart => self.restart = true,
+            Outcome::SetSpotify(on, msg) => {
+                self.prefs.prefs.spotify_connect = on;
+                match self.prefs.prefs.save(&self.prefs.path) {
+                    Err(e) => self.notify(tr!("file.not_saved", file = self.prefs.path.display(), error = e), true),
+                    Ok(()) if !msg.is_empty() => self.notify(msg, false),
+                    Ok(()) => {}
+                }
+            }
             Outcome::ScreenChanged(msg) => {
                 self.screen_changed();
                 if let Some((msg, err)) = msg {
@@ -433,6 +445,7 @@ impl LauncherApp {
         if let Some(old) = &self.settings {
             page.carry_over(old); // updates already found stay marked
         }
+        page.set_spotify(self.prefs.prefs.spotify_connect, &self.labels.room);
         page
     }
 
@@ -1164,6 +1177,8 @@ impl eframe::App for LauncherApp {
         self.drain_events(ctx);
         self.background_update_check(ctx);
         self.poll_app(ctx);
+        // Phones can play on the TV only while nothing else is on screen.
+        self.spotify.sync(self.prefs.prefs.spotify_connect && self.running.is_none());
         if self.restart && self.running.is_none() {
             // main() starts the new version once the window is closed.
             self.restart = false;
@@ -1183,6 +1198,7 @@ impl eframe::App for LauncherApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.shared.go_home();
+        self.spotify.shutdown();
         let _ = std::fs::remove_file(convergence_core::paths::socket_path());
     }
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Spotify Connect in the background.** While no app is open, the TV can
+  show up in the Spotify app of every phone on the local network
+  (Spotify › Devices): pick it there and the music plays on the TV, driven
+  from the phone. It stops as soon as an app opens. Turn it on from
+  **Settings › Spotify Connect**: the first time, **A** downloads
+  [spotifyd](https://github.com/Spotifyd/spotifyd), a small open-source
+  receiver (about 6 MB, checked against GitHub's checksum). The TV is listed
+  under the room's name. Spotify Premium is needed, as for any Connect
+  device.
+
 ## 1.0.2
 
 - **YouTube without ads, for real.** uBlock Origin Lite and SponsorBlock

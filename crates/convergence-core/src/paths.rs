@@ -45,6 +45,12 @@ pub fn extensions_dir() -> PathBuf {
     data_dir().join("extensions")
 }
 
+/// Extensions shipped inside the binary (YouTube TV ad filter), rewritten
+/// at every start; kept apart from the ones managed in Settings.
+pub fn builtin_extensions_dir() -> PathBuf {
+    data_dir().join("builtin-extensions")
+}
+
 /// Chromium profiles, one sub-folder per web app.
 /// Site icons of web app tiles added from Paramètres.
 pub fn icons_dir() -> PathBuf {

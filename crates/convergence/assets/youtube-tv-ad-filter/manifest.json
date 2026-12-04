@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Convergence YouTube TV ad filter",
+  "version": "1.0.0",
+  "description": "Removes ads from YouTube's TV interface (youtube.com/tv) by cleaning the player and page data before the app reads it.",
+  "content_scripts": [
+    {
+      "matches": ["*://*.youtube.com/tv*"],
+      "js": ["inject.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    }
+  ]
+}

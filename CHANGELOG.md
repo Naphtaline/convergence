@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **YouTube without ads, for real.** uBlock Origin Lite and SponsorBlock
+  don't act on YouTube's TV interface, so the ads still played. Convergence
+  now ships its own filter. It removes the ads before a video, the
+  sponsored banner at the top of the home screen and the sponsored tiles
+  in the video rows. It works with any `config.toml`: every web app tile
+  that opens youtube.com loads it, with nothing to install or configure.
+  SponsorBlock stays useful for sponsor segments inside videos.
+
 ## 1.0.1
 
 - **Ask before quitting an app.** In an app, **Esc** on the keyboard or the

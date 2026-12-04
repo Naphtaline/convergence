@@ -61,6 +61,9 @@ pub struct BrowserSettings {
     pub extensions_dir: PathBuf,
     /// Extra flags for every Chromium window (e.g. hardware video decode).
     pub extra_args: Vec<String>,
+    /// Unpacked extension removing YouTube TV's ads, loaded by every web
+    /// app tile that opens youtube.com (whatever its `extensions` list says).
+    pub youtube_ad_filter: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +203,11 @@ fn load_extensions(app: &AppEntry, b: &BrowserSettings) -> Option<String> {
         all.sort();
         dirs.extend(all);
     }
+    if let (AppKind::WebApp { url, .. }, Some(filter)) = (&app.kind, &b.youtube_ad_filter) {
+        if is_youtube(url) && filter.join("manifest.json").is_file() {
+            dirs.push(filter.clone());
+        }
+    }
     for e in &app.extensions {
         let p = match e.strip_prefix("~/") {
             Some(rest) => env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(rest),
@@ -219,6 +227,15 @@ fn load_extensions(app: &AppEntry, b: &BrowserSettings) -> Option<String> {
     Some(format!("--load-extension={}", list.join(",")))
 }
 
+/// `url` is on youtube.com or one of its subdomains.
+fn is_youtube(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host); // user:pass@host
+    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+    host == "youtube.com" || host.ends_with(".youtube.com")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +247,7 @@ mod tests {
             profiles_dir: "/home/tv/.local/share/convergence/profiles".into(),
             extensions_dir: "/home/tv/.local/share/convergence/extensions".into(),
             extra_args: vec!["--enable-features=VaapiVideoDecoder".into()],
+            youtube_ad_filter: None,
         }
     }
 
@@ -306,6 +324,45 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         let a = app("browser", |_| {});
         assert!(!build(&a, Some(&settings())).unwrap().args.iter().any(|x| x.starts_with("--load-extension")));
+    }
+
+    #[test]
+    fn youtube_web_apps_get_the_ad_filter() {
+        let root = std::env::temp_dir().join(format!("convergence-adfilter-test-{}", std::process::id()));
+        let (filter, ublock) = (root.join("builtin/yt"), root.join("dir/ublock"));
+        for d in [&filter, &ublock] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("manifest.json"), "{}").unwrap();
+        }
+        let mut b = settings();
+        b.extensions_dir = root.join("dir");
+        b.youtube_ad_filter = Some(filter.clone());
+        let load = |kind: &str, url: &str, ext: &[&str]| {
+            let a = app(kind, |r| {
+                r.url = Some(url.into());
+                r.extensions = ext.iter().map(|s| s.to_string()).collect();
+            });
+            build(&a, Some(&b)).unwrap().args.into_iter().find(|x| x.starts_with("--load-extension="))
+        };
+        assert_eq!(
+            load("webapp", "https://www.youtube.com/tv", &["ublock"]),
+            Some(format!("--load-extension={},{}", filter.display(), ublock.display()))
+        );
+        assert_eq!(load("webapp", "http://youtube.com", &[]), Some(format!("--load-extension={}", filter.display())));
+        assert_eq!(load("webapp", "https://notyoutube.com/tv", &[]), None);
+        assert_eq!(load("webapp", "https://example.org/?u=www.youtube.com", &[]), None);
+        // The browser only loads what Settings installed.
+        assert_eq!(load("browser", "https://www.youtube.com", &[]), Some(format!("--load-extension={}", ublock.display())));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn youtube_hosts() {
+        assert!(is_youtube("https://www.youtube.com/tv"));
+        assert!(is_youtube("http://YouTube.com:443#/watch"));
+        assert!(is_youtube("m.youtube.com"));
+        assert!(!is_youtube("https://youtube.com.evil.org/tv"));
+        assert!(!is_youtube("https://fakeyoutube.com"));
     }
 
     #[test]

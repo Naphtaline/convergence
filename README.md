@@ -14,6 +14,9 @@ keyboard and trackpad.
 
 - **Web apps**: any site becomes a tile, opened full screen in Chromium with
   its own profile, so logins are kept.
+- **YouTube without ads**: the YouTube tile opens the TV interface, made for
+  a controller. Convergence's own filter removes its video ads and the
+  sponsored tiles on its home screens, with nothing to install.
 - **System apps**: Steam and Kodi are built in: shown once installed, and
   installed from Settings when they're not. Steam opens in Big Picture and
   closes when you go home. Add any other program by typing its name.
@@ -194,7 +197,18 @@ Add one from **Settings › Language** (DeepL translates it), or copy
 ## How it works
 
 Web apps run in Chromium in kiosk mode, as a separate process, so the shell
-stays at a few MB while you watch something. The controller is read on its
+stays at a few MB while you watch something.
+
+Ad blockers such as uBlock Origin Lite target YouTube's desktop site and leave
+its TV interface alone. Convergence therefore ships a small extension,
+[`assets/youtube-tv-ad-filter`](crates/convergence/assets/youtube-tv-ad-filter/),
+inside the binary. It is written to
+`~/.local/share/convergence/builtin-extensions/` at start-up, and every web
+app tile on youtube.com loads it. It runs in the page before YouTube's
+scripts and removes the ad schedule from the player data (`adPlacements`,
+`playerAds`, `adSlots`). It also drops the ad tiles (`adSlotRenderer`) from
+the screens listing videos. Chromium's log
+(`--enable-logging=stderr`) shows how many entries it removed. The controller is read on its
 own thread, so Guide works whatever app is in front.
 
 `convergence-core` holds the logic (tiles, launching, process supervision,

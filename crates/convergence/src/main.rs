@@ -11,6 +11,7 @@
 // First: the `tr!` macro is used by every module below.
 #[macro_use]
 mod i18n;
+mod adfilter;
 mod config;
 mod display;
 mod extensions;
@@ -142,6 +143,7 @@ fn main() -> ExitCode {
         profiles_dir: paths::profiles_dir(),
         extensions_dir: paths::extensions_dir(),
         extra_args: cfg.chromium_args.clone(),
+        youtube_ad_filter: adfilter::install(&paths::builtin_extensions_dir()),
     });
     let webapps_path = paths::webapps_file();
     let (added, webapps_warning) = webapps::load(&webapps_path);

@@ -77,8 +77,9 @@ url = "https://www.youtube.com/tv"
 user_agent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 TV Safari/537.36"
 icon = "youtube"
 color = "rose"
-# Ad blocker and sponsor skipping, once installed from Settings › Browser
-# extensions (until then they are skipped).
+# Ads are removed by Convergence's built-in YouTube filter, loaded by any
+# tile on youtube.com. Sponsor skipping (and uBlock Origin Lite) once
+# installed from Settings › Browser extensions (until then they are skipped).
 extensions = ["ublock-origin-lite", "sponsorblock"]
 
 [[app]]

@@ -1,0 +1,37 @@
+# Changelog
+
+## 1.0.1
+
+- **Ask before quitting an app.** In an app, **Esc** on the keyboard or the
+  central **Guide** button on the controller shows "Quit YouTube?" over the
+  app, which keeps running meanwhile. **Enter** / **A** quits; **Esc**,
+  **Guide** or **B** again goes back to the app, right where you were.
+  The app never sees that Escape, so it doesn't go back a page behind the
+  question.
+- **Ad blocking in YouTube.** The default YouTube tile now loads
+  uBlock Origin Lite and SponsorBlock once they are installed from
+  Settings › Browser extensions. Existing installs keep their own
+  `config.toml`: add `extensions = ["ublock-origin-lite", "sponsorblock"]`
+  to the YouTube tile to get it.
+
+## 1.0 — 2026-12-04
+
+First stable release.
+
+- **Software update** in Settings: new releases are found at start-up,
+  downloaded with a progress bar, checked against GitHub's checksum and
+  installed without a password; Convergence then restarts by itself.
+- **Full screen** at the TV's native resolution, even without a window
+  manager, and **Settings › Resolution** to pick another one (kept only if
+  confirmed within 15 s).
+- **Kodi** built in next to Steam: hidden until installed, installable
+  from Settings.
+- **Updates for system apps**: Steam, Kodi and added programs (Flatpak or
+  apt) are checked at start-up, with the same orange dots as browser
+  extensions.
+
+## 0.1_rc
+
+First public build: home screen of web apps and programs driven by a game
+controller, Steam in Big Picture, browser extensions (uBlock Origin Lite…),
+English / French / Spanish and DeepL translations, and Settings › Terminal.

@@ -66,6 +66,14 @@ keyboard = "Keyboard · touchpad"
 enter = "Enter"
 escape = "Esc"
 
+[ask]
+title = "Quit {name}?"
+detail = "{name} keeps running until you confirm."
+quit = "Quit"
+back = "Back to {name}"
+hint_pad = "A: choose · Guide or B: back to the app"
+hint_keys = "Enter: choose · Esc: back to the app"
+
 [overlay]
 starting = "Starting {name}…"
 open = "{name} is open"
@@ -73,7 +81,7 @@ pad_bridge = "The controller drives the app: right stick = mouse, RT = click."
 pad_unavailable = "Controller unavailable in apps: use the keyboard and touchpad."
 pad_passthrough = "The app handles the controller itself."
 home_title = "Back to home:"
-home_how = "Guide button · or hold Back then press Start · or `convergence home`"
+home_how = "Guide or Esc (asks first) · or hold Back then press Start · or `convergence home`"
 close = "Close the app and go back"
 
 [pad]

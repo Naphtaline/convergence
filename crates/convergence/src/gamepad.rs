@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use convergence_core::input::{Mode, Output, PadButton, Router};
+use convergence_core::input::{Mode, Output, PadButton, Router, UiAction};
 use convergence_core::uinput::VirtualInput;
 use eframe::egui;
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
@@ -163,8 +163,17 @@ fn dispatch(
                     let _ = v.send(&device);
                 }
                 device.clear();
-                shared.go_home();
-                let _ = tx.send(UiEvent::Home);
+                // In an app: ask first (A quits). Guide again while asking:
+                // back to the app, like Escape on a keyboard. Nothing open:
+                // home right away.
+                if shared.ask_quit() {
+                    let _ = tx.send(UiEvent::AskQuit { pad: true });
+                } else if shared.is_asking() {
+                    let _ = tx.send(UiEvent::Action(UiAction::Back));
+                } else {
+                    shared.go_home();
+                    let _ = tx.send(UiEvent::Home);
+                }
                 device.extend(router.set_mode(Mode::Launcher));
                 ui = true;
             }

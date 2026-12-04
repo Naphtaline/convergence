@@ -142,6 +142,11 @@ impl Supervisor {
         self.running.as_ref().map(|r| (r.app_index, r.name.as_str()))
     }
 
+    /// Process group of the foreground app.
+    pub fn pgid(&self) -> Option<i32> {
+        self.running.as_ref().map(|r| r.pgid)
+    }
+
     pub fn running_for(&self) -> Option<Duration> {
         self.running.as_ref().map(|r| r.started.elapsed())
     }

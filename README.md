@@ -22,7 +22,9 @@ keyboard and trackpad.
   orange dot leads to them in Settings, where **A** installs them. Convergence
   shows a progress bar, then restarts into the new version.
 - **Controller everywhere**: inside apps, the pad works as a keyboard and
-  mouse. **Guide** always brings you home.
+  mouse. The central **Guide** button (or **Esc** on a keyboard) asks whether
+  to quit the app: confirm to go home, or press it again to carry on where
+  you were.
 
 Everything is set up from the **Settings** tile:
 
@@ -150,9 +152,14 @@ reboot. To go back to GDM: `sudo dpkg-reconfigure lightdm` on Ubuntu,
 | **A** | open | Enter |
 | **B** | back | Escape |
 | Right stick · RT / LT | – | mouse · left / right click |
-| **Guide**, or **Back** + **Start** | – | **back home** |
+| **Guide**, or **Back** + **Start** | – | **asks to quit the app** (see below) |
 
-On a keyboard: arrows, Enter and Esc. From a script: `convergence home`,
+Over an app, the question has two buttons: **Quit** (A, Enter) and **Back
+to the app** (Guide or B again, Esc again). The app keeps running,
+untouched, until you confirm.
+
+On a keyboard: arrows, Enter and Esc; in an app, Esc asks to quit it (the app
+never sees that key). From a script: `convergence home` (quits at once),
 `convergence launch <id>`.
 
 ## Configuration

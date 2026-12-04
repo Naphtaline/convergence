@@ -56,6 +56,14 @@ keyboard = "Teclado · panel táctil"
 enter = "Intro"
 escape = "Esc"
 
+[ask]
+title = "¿Salir de {name}?"
+detail = "{name} sigue abierto hasta que confirmes."
+quit = "Salir"
+back = "Volver a {name}"
+hint_pad = "A: elegir · Guide o B: volver a la app"
+hint_keys = "Intro: elegir · Esc: volver a la app"
+
 [overlay]
 starting = "Abriendo {name}…"
 open = "{name} está abierta"
@@ -63,7 +71,7 @@ pad_bridge = "El mando controla la app: stick derecho = ratón, RT = clic."
 pad_unavailable = "Mando no disponible en las apps: usa el teclado y el panel táctil."
 pad_passthrough = "La app gestiona el mando por sí misma."
 home_title = "Volver al inicio:"
-home_how = "botón Guide · o mantén Back y pulsa Start · o `convergence home`"
+home_how = "botón Guide o Esc (con confirmación) · o mantén Back y pulsa Start · o `convergence home`"
 close = "Cerrar la app y volver"
 
 [pad]

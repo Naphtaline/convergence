@@ -103,8 +103,22 @@ pub struct PrefsFile {
     pub prefs: Preferences,
 }
 
+/// "Quit this app?", over the app (Escape / Guide while it runs).
+struct Ask {
+    since: Instant,
+    /// Focus on "Quit" (else on "Back to the app").
+    quit: bool,
+    /// The app's picture, dimmed behind the question.
+    shot: Option<egui::TextureHandle>,
+}
+
+/// Escape held down when the question opens must not answer it at once.
+const ASK_GUARD: Duration = Duration::from_millis(300);
+
 pub struct LauncherApp {
     labels: Labels,
+    /// The question asked over the running app, if any.
+    ask: Option<Ask>,
     ext: ExtensionSettings,
     prefs: PrefsFile,
     /// Kept while closed so running checks/installs still land somewhere.
@@ -203,6 +217,7 @@ impl LauncherApp {
             carousel,
             scroll: 0.0,
             running: None,
+            ask: None,
             extra: None,
             fill_screen: None,
             fill_tries: 0,
@@ -228,6 +243,18 @@ impl LauncherApp {
     // ── actions ─────────────────────────────────────────────────────────
 
     fn action(&mut self, ctx: &egui::Context, a: UiAction) {
+        if let Some(ask) = self.ask.as_mut() {
+            match a {
+                UiAction::Move(Dir::Left | Dir::Right) => ask.quit = !ask.quit,
+                UiAction::Move(_) => {}
+                UiAction::Activate if ask.quit => self.home(ctx),
+                UiAction::Activate => self.resume(),
+                UiAction::Back if ask.since.elapsed() >= ASK_GUARD => self.resume(),
+                UiAction::Back => {}
+            }
+            ctx.request_repaint();
+            return;
+        }
         if self.settings_open && self.running.is_none() {
             if let Some(page) = self.settings.as_mut() {
                 let outcome = page.action(a, &self.tx, ctx);
@@ -561,7 +588,34 @@ impl LauncherApp {
         self.returned(ctx);
     }
 
+    /// Escape / Guide in an app: show "Quit it?" over it (the app runs on).
+    fn ask_quit(&mut self, ctx: &egui::Context, pad: bool) {
+        if self.running.is_none() || self.ask.is_some() {
+            if self.ask.is_none() {
+                self.shared.resume(); // nothing to ask about
+            }
+            return;
+        }
+        // The picture first, while the app is still in front.
+        let shot = crate::wmclose::screenshot().map(|img| ctx.load_texture("ask-shot", img, egui::TextureOptions::LINEAR));
+        self.ask = Some(Ask { since: Instant::now(), quit: true, shot });
+        self.input = if pad { InputKind::Pad } else { InputKind::Keyboard };
+        crate::wmclose::raise_own();
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    /// "Back to the app": the app in front again, as it was.
+    fn resume(&mut self) {
+        self.ask = None;
+        self.shared.resume();
+        let pgid = self.shared.supervisor.lock().unwrap().pgid();
+        crate::wmclose::activate_app(pgid, self.following.as_ref().map(|f| f.title));
+    }
+
     fn returned(&mut self, ctx: &egui::Context) {
+        self.ask = None;
+        *self.shared.asking.lock().unwrap() = None;
         self.running = None;
         self.launched_at = None;
         self.following = None;
@@ -588,6 +642,7 @@ impl LauncherApp {
                         self.carousel.set(0);
                     }
                 }
+                UiEvent::AskQuit { pad } => self.ask_quit(ctx, pad),
                 UiEvent::Ipc(cmd) => match cmd {
                     Command::Show => {
                         ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -707,6 +762,7 @@ impl LauncherApp {
             self.input = InputKind::Keyboard;
             return;
         }
+        let asking = self.ask.is_some();
         let (actions, quit, moved) = ctx.input(|i| {
             let mut a = Vec::new();
             let map = [
@@ -723,6 +779,12 @@ impl LauncherApp {
                 if i.key_pressed(k) {
                     a.push(act);
                 }
+            }
+            // Over the app, a held Escape (key repeat) doesn't answer.
+            if asking
+                && !i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, pressed: true, repeat: false, .. }))
+            {
+                a.retain(|x| *x != UiAction::Back || i.key_pressed(Key::Backspace));
             }
             let quit = i.modifiers.ctrl && i.key_pressed(Key::Q);
             (a, quit, i.pointer.delta() != egui::Vec2::ZERO)
@@ -749,6 +811,10 @@ impl LauncherApp {
         let painter = ui.painter().clone();
         let g = Grid::fit(screen);
 
+        if self.ask.is_some() {
+            self.draw_ask(ui, &painter, &g, screen);
+            return;
+        }
         background(&painter, screen);
         if self.settings_open && self.running.is_none() {
             self.draw_settings(ui, &painter, &g);
@@ -996,6 +1062,61 @@ impl LauncherApp {
         };
         p.rect(rect, Rounding::same(size.y / 2.0), fill, Stroke::new(g.s(1.5), stroke));
         p.galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT);
+    }
+
+    /// "Quit YouTube?" over the app's dimmed picture: Quit / Back to the app.
+    fn draw_ask(&mut self, ui: &egui::Ui, p: &Painter, g: &Grid, screen: Rect) {
+        let Some(ask) = &self.ask else { return };
+        let Some(app) = self.running.and_then(|i| self.app_at(i)) else { return };
+        match &ask.shot {
+            Some(tex) => {
+                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                p.image(tex.id(), screen, uv, Color32::from_gray(255));
+                p.rect_filled(screen, Rounding::ZERO, Color32::from_black_alpha(170));
+            }
+            None => background(p, screen),
+        }
+        let card = g.r(330.0, 190.0, 620.0, 290.0);
+        p.rect(card, Rounding::same(g.s(28.0)), Color32::from_rgb(0x10, 0x1c, 0x2c), Stroke::new(g.s(1.0), theme::LINE));
+        let pal = theme::tile_palette(app.accent);
+        icons::draw(p, &theme::local(card.min + vec2(g.s(10.0), g.s(10.0)), g.k), app.icon, pal.icon);
+        let c = |x: f32, y: f32| pos2(card.min.x + g.s(x), card.min.y + g.s(y));
+        text(p, c(110.0, 78.0), &tr!("ask.title", name = app.name), g.s(34.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
+        text(p, c(110.0, 114.0), &tr!("ask.detail", name = app.name), g.s(19.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+
+        let buttons = [(true, tr!("ask.quit")), (false, tr!("ask.back", name = app.name))];
+        let mut clicked = None;
+        let mut hovered = None;
+        for (n, (quit, label)) in buttons.iter().enumerate() {
+            let rect = Rect::from_min_size(c(40.0 + n as f32 * 280.0, 148.0), vec2(g.s(260.0), g.s(64.0)));
+            let focused = ask.quit == *quit;
+            let t = ui.ctx().animate_bool_with_time(egui::Id::new(("ask-focus", n)), focused, 0.14);
+            let fill = theme::lerp(Color32::from_rgb(0x16, 0x26, 0x38), theme::FOCUS_FILL, t);
+            let stroke = Stroke::new(g.s(1.0 + 2.0 * t), theme::lerp(theme::LINE, theme::FOCUS, t));
+            p.rect(rect, Rounding::same(g.s(16.0)), fill, stroke);
+            let color = if focused { theme::TEXT } else { theme::MUTED };
+            text(p, rect.center() + vec2(0.0, g.s(10.0)), label, g.s(22.0), focused, color, Align2::CENTER_BOTTOM, 0.0);
+            let resp = ui.interact(rect, egui::Id::new(("ask-button", n)), Sense::click());
+            if resp.hovered() && self.input == InputKind::Mouse {
+                hovered = Some(*quit);
+            }
+            if resp.clicked() {
+                clicked = Some(*quit);
+            }
+        }
+        let hint = if self.input == InputKind::Pad { tr!("ask.hint_pad") } else { tr!("ask.hint_keys") };
+        text(p, c(40.0, 254.0), &hint, g.s(18.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+
+        if let (Some(q), Some(ask)) = (hovered, self.ask.as_mut()) {
+            ask.quit = q;
+        }
+        match clicked {
+            Some(true) => self.home(&ui.ctx().clone()),
+            Some(false) => self.resume(),
+            None => {}
+        }
+        let cursor = if self.input == InputKind::Mouse { CursorIcon::Default } else { CursorIcon::None };
+        ui.ctx().output_mut(|o| o.cursor_icon = cursor);
     }
 
     fn overlay(&self, ui: &egui::Ui, p: &Painter, g: &Grid, screen: Rect, index: usize) -> bool {

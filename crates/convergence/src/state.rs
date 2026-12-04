@@ -14,6 +14,9 @@ pub struct Shared {
     /// Clean way to quit the foreground app, if it has one (`steam
     /// -shutdown`); set at each launch. Tried before closing its windows.
     pub stop_command: Arc<Mutex<Option<Vec<String>>>>,
+    /// The app's pad mode while "Quit this app?" is shown (the pad answers
+    /// the question meanwhile; the app keeps running).
+    pub asking: Mutex<Option<Mode>>,
 }
 
 impl Shared {
@@ -27,7 +30,12 @@ impl Shared {
             None => crate::wmclose::request_close(pgid),
         });
         let supervisor = Supervisor::new().with_close_hook(hook, Duration::from_secs(5));
-        Shared { mode: Mutex::new(Mode::Launcher), supervisor: Mutex::new(supervisor), stop_command }
+        Shared {
+            mode: Mutex::new(Mode::Launcher),
+            supervisor: Mutex::new(supervisor),
+            stop_command,
+            asking: Mutex::new(None),
+        }
     }
 
     pub fn set_mode(&self, mode: Mode) {
@@ -38,7 +46,57 @@ impl Shared {
     /// Callable from any thread.
     pub fn go_home(&self) {
         self.supervisor.lock().unwrap().stop();
+        *self.asking.lock().unwrap() = None;
         self.set_mode(Mode::Launcher);
+    }
+
+    /// Escape / Guide in an app: the pad goes to the launcher, which asks
+    /// whether to quit. False when no app is in front (or already asking).
+    pub fn ask_quit(&self) -> bool {
+        let mut mode = self.mode.lock().unwrap();
+        if *mode == Mode::Launcher {
+            return false;
+        }
+        *self.asking.lock().unwrap() = Some(*mode);
+        *mode = Mode::Launcher;
+        true
+    }
+
+    /// The question is answered "back to the app": the pad drives it again.
+    pub fn resume(&self) {
+        if let Some(mode) = self.asking.lock().unwrap().take() {
+            self.set_mode(mode);
+        }
+    }
+
+    /// "Quit this app?" is on screen.
+    pub fn is_asking(&self) -> bool {
+        self.asking.lock().unwrap().is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use convergence_core::apps::BackKey;
+
+    #[test]
+    fn ask_then_resume_or_home() {
+        let s = Shared::new();
+        assert!(!s.ask_quit(), "nothing open: no question");
+        let app = Mode::Keyboard { back: BackKey::Escape };
+        s.set_mode(app);
+        assert!(s.ask_quit());
+        assert_eq!(*s.mode.lock().unwrap(), Mode::Launcher, "the pad answers the question");
+        assert!(!s.ask_quit(), "asked once");
+        assert!(s.is_asking(), "Guide again answers \"back to the app\"");
+        s.resume();
+        assert_eq!(*s.mode.lock().unwrap(), app, "back to the app's mode");
+        assert!(s.ask_quit());
+        s.go_home();
+        assert!(!s.is_asking());
+        s.resume();
+        assert_eq!(*s.mode.lock().unwrap(), Mode::Launcher, "quit: nothing to resume");
     }
 }
 
@@ -48,6 +106,8 @@ pub enum UiEvent {
     Action(UiAction),
     /// The foreground app was closed by the home chord / `convergence home`.
     Home,
+    /// Escape / Guide in an app: ask whether to quit it (see [`Shared::ask_quit`]).
+    AskQuit { pad: bool },
     Ipc(Command),
     PadConnected(String),
     PadDisconnected,

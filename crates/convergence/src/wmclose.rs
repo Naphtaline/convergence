@@ -162,3 +162,152 @@ pub fn screen_area() -> Option<(i32, i32, u32, u32)> {
     let m = monitors.iter().find(|m| m.primary).or(monitors.first());
     Some(m.map_or(whole, |m| (m.x as i32, m.y as i32, m.width as u32, m.height as u32)))
 }
+
+// ── the "Quit this app?" question ───────────────────────────────────────
+
+/// What is on screen (the app), half size, for the question's background.
+pub fn screenshot() -> Option<eframe::egui::ColorImage> {
+    use x11rb::protocol::xproto::ImageFormat;
+    std::env::var_os("DISPLAY")?;
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let s = &conn.setup().roots[screen];
+    let (x, y, w, h) = screen_area()?;
+    let (w, h) = (w.min(u16::MAX as u32) as u16, h.min(u16::MAX as u32) as u16);
+    // 24/32-bit TrueColor only (every TV box): BGRX bytes.
+    if s.root_depth < 24 {
+        return None;
+    }
+    let img = conn
+        .get_image(ImageFormat::Z_PIXMAP, s.root, x as i16, y as i16, w, h, !0)
+        .ok()?
+        .reply()
+        .ok()?;
+    let (w, h) = (w as usize, h as usize);
+    let stride = img.data.len() / h.max(1);
+    if stride < w * 4 {
+        return None;
+    }
+    let (hw, hh) = (w / 2, h / 2);
+    let mut rgba = Vec::with_capacity(hw * hh * 4);
+    for yy in 0..hh {
+        let row = &img.data[yy * 2 * stride..];
+        for xx in 0..hw {
+            let p = &row[xx * 8..xx * 8 + 4];
+            rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
+        }
+    }
+    Some(eframe::egui::ColorImage::from_rgba_unmultiplied([hw, hh], &rgba))
+}
+
+/// Bring the launcher in front of the app (to ask the question).
+pub fn raise_own() {
+    let me = std::process::id();
+    let _ = activate_where(|conn, w, atoms| pid_of(conn, w, atoms.1) == Some(me));
+}
+
+/// Back to the app: its windows in front, with the keyboard (process group
+/// `pgid`, or titled `title` for an app that handed over, like Steam).
+pub fn activate_app(pgid: Option<i32>, title: Option<&str>) {
+    let me = std::process::id();
+    let found = activate_where(|conn, w, atoms| match pid_of(conn, w, atoms.1) {
+        Some(pid) if pid == me => false,
+        Some(pid) if pgid.is_some() && process_group(pid as i32) == pgid => true,
+        _ => title.is_some_and(|t| title_of(conn, w, atoms.2, atoms.3).contains(t)),
+    });
+    if !found.unwrap_or(false) {
+        // Not found (a window that doesn't say its process): step aside,
+        // the keyboard going to the window under the pointer (the app).
+        let _ = lower_own();
+    }
+}
+
+fn lower_own() -> Result<(), Box<dyn std::error::Error>> {
+    use x11rb::protocol::xproto::{ConfigureWindowAux, StackMode};
+    let me = std::process::id();
+    let (conn, screen) = x11rb::connect(None)?;
+    let root = conn.setup().roots[screen].root;
+    let atoms = atoms(&conn)?;
+    for w in top_windows(&conn, root, atoms.0)? {
+        if pid_of(&conn, w, atoms.1) == Some(me) {
+            conn.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::BELOW))?;
+        }
+    }
+    use x11rb::protocol::xproto::InputFocus;
+    conn.set_input_focus(InputFocus::POINTER_ROOT, InputFocus::POINTER_ROOT, x11rb::CURRENT_TIME)?.check()?;
+    Ok(())
+}
+
+/// (_NET_CLIENT_LIST, _NET_WM_PID, _NET_WM_NAME, UTF8_STRING, _NET_ACTIVE_WINDOW)
+type Atoms = (u32, u32, u32, u32, u32);
+
+fn atoms(conn: &Conn) -> Result<Atoms, Box<dyn std::error::Error>> {
+    let atom = |name: &[u8]| -> Result<u32, Box<dyn std::error::Error>> {
+        Ok(conn.intern_atom(false, name)?.reply()?.atom)
+    };
+    Ok((
+        atom(b"_NET_CLIENT_LIST")?,
+        atom(b"_NET_WM_PID")?,
+        atom(b"_NET_WM_NAME")?,
+        atom(b"UTF8_STRING")?,
+        atom(b"_NET_ACTIVE_WINDOW")?,
+    ))
+}
+
+/// Raise and focus the windows `pick` chooses; whether there was one.
+fn activate_where(pick: impl Fn(&Conn, Window, Atoms) -> bool) -> Result<bool, Box<dyn std::error::Error>> {
+    use x11rb::protocol::xproto::{ConfigureWindowAux, InputFocus, StackMode};
+    std::env::var_os("DISPLAY").ok_or("no display")?;
+    let (conn, screen) = x11rb::connect(None)?;
+    let root = conn.setup().roots[screen].root;
+    let atoms = atoms(&conn)?;
+    let mut last = None;
+    for w in top_windows(&conn, root, atoms.0)? {
+        if pick(&conn, w, atoms) {
+            conn.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE))?;
+            last = Some(w);
+        }
+    }
+    let Some(w) = last else { return Ok(false) };
+    // A window manager focuses on _NET_ACTIVE_WINDOW (source 2: a pager,
+    // which it obeys); without one, focus it directly.
+    let msg = ClientMessageEvent::new(32, w, atoms.4, [2, x11rb::CURRENT_TIME, 0, 0, 0]);
+    conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, msg)?;
+    // Checked: waits for the server, so the focus is set before we go on.
+    conn.set_input_focus(InputFocus::PARENT, w, x11rb::CURRENT_TIME)?.check()?;
+    Ok(true)
+}
+
+/// The windows the window manager lists; without one, the mapped
+/// top-level windows.
+fn top_windows(conn: &Conn, root: Window, client_list: u32) -> Result<Vec<Window>, Box<dyn std::error::Error>> {
+    use x11rb::protocol::xproto::MapState;
+    let mut windows: Vec<Window> = conn
+        .get_property(false, root, client_list, AtomEnum::WINDOW, 0, 4096)?
+        .reply()?
+        .value32()
+        .map(|v| v.collect())
+        .unwrap_or_default();
+    if windows.is_empty() {
+        for w in conn.query_tree(root)?.reply()?.children {
+            if conn.get_window_attributes(w)?.reply()?.map_state == MapState::VIEWABLE {
+                windows.push(w);
+            }
+        }
+    }
+    Ok(windows)
+}
+
+fn pid_of(conn: &Conn, w: Window, wm_pid: u32) -> Option<u32> {
+    conn.get_property(false, w, wm_pid, AtomEnum::CARDINAL, 0, 1).ok()?.reply().ok()?.value32()?.next()
+}
+
+fn title_of(conn: &Conn, w: Window, net_name: u32, utf8: u32) -> String {
+    let get = |prop: u32, ty: u32| {
+        conn.get_property(false, w, prop, ty, 0, 1024).ok().and_then(|c| c.reply().ok()).map(|r| r.value).unwrap_or_default()
+    };
+    let mut title = get(net_name, utf8);
+    if title.is_empty() {
+        title = get(AtomEnum::WM_NAME.into(), AtomEnum::STRING.into());
+    }
+    String::from_utf8_lossy(&title).into_owned()
+}

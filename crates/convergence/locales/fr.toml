@@ -57,6 +57,14 @@ keyboard = "Clavier · pavé tactile"
 enter = "Entrée"
 escape = "Échap"
 
+[ask]
+title = "Quitter {name} ?"
+detail = "{name} reste ouvert tant que tu ne confirmes pas."
+quit = "Quitter"
+back = "Revenir à {name}"
+hint_pad = "A : choisir · Guide ou B : revenir à l'appli"
+hint_keys = "Entrée : choisir · Échap : revenir à l'appli"
+
 [overlay]
 starting = "Lancement de {name}…"
 open = "{name} est ouvert"
@@ -64,7 +72,7 @@ pad_bridge = "La manette pilote l'appli : stick droit = souris, RT = clic."
 pad_unavailable = "Pilotage manette indisponible : utilise clavier et pavé tactile."
 pad_passthrough = "L'appli gère elle-même la manette."
 home_title = "Revenir à l'accueil :"
-home_how = "bouton Guide · ou maintenir Back puis Start · ou `convergence home`"
+home_how = "bouton Guide ou Échap (avec confirmation) · ou maintenir Back puis Start · ou `convergence home`"
 close = "Fermer l'appli et revenir"
 
 [pad]

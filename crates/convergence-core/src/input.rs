@@ -16,7 +16,7 @@
 //! | RT / R3        | –               | left click                       |
 //! | LT             | –               | right click                      |
 //! | Start          | open            | Play/Pause media key             |
-//! | Guide, or Back held + Start | home | home (closes the app)       |
+//! | Guide, or Back held + Start | home | home (asks to quit the app)  |
 //!
 //! In [`Mode::Passthrough`] only the home chord is handled; the app reads the
 //! gamepad itself (Kodi, games).

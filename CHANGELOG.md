@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.5
 
 - **Volume slider.** The volume keys show a slider at the top of the
   screen, with the level in percent (crossed-out speaker when muted), over

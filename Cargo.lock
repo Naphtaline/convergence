@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "convergence"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "ab_glyph",
  "convergence-core",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "convergence-core"
-version = "1.0.4"
+version = "1.0.5"
 
 [[package]]
 name = "core-foundation"

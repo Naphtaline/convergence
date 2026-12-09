@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Volume slider.** The volume keys show a slider at the top of the
+  screen, with the level in percent (crossed-out speaker when muted), over
+  the home screen and over apps alike. It goes away 1.5 s after the last
+  key.
+
 ## 1.0.4
 
 - **Multimedia keys of the keyboard.** The Convergence session has no

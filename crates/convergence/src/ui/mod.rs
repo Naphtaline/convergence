@@ -1,9 +1,9 @@
 //! The home screen.
 
-mod fonts;
+pub(crate) mod fonts;
 mod icons;
 pub mod settings;
-mod theme;
+pub(crate) mod theme;
 
 use std::f32::consts::TAU;
 use std::path::{Path, PathBuf};

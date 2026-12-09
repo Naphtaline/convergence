@@ -174,7 +174,8 @@ out; home is back at once, the app finishes closing in the background, and
 no other app opens until it is closed.
 
 On a keyboard: arrows, Enter and Esc; in an app, Esc asks to quit it (the app
-never sees that key). The volume keys work everywhere. At home, the play /
+never sees that key). The volume keys work everywhere and show a volume
+slider over the screen. At home, the play /
 pause, next and previous keys drive Spotify Connect; in an app, they go to
 the app. From a script: `convergence home` (quits at once),
 `convergence launch <id>`.

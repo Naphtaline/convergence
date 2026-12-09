@@ -23,6 +23,17 @@ fn load(path: Option<PathBuf>) -> Option<Vec<u8>> {
     std::fs::read(path?).ok()
 }
 
+/// The system's bold sans-serif (also drawn by the volume slider).
+pub fn bold_bytes() -> Option<Vec<u8>> {
+    load(fc_match("sans:bold").or_else(|| {
+        first_existing(&[
+            "/usr/share/fonts/opentype/inter/Inter-Bold.otf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ])
+    }))
+}
+
 pub fn install(ctx: &egui::Context) {
     let regular = load(fc_match("sans:regular").or_else(|| {
         first_existing(&[
@@ -31,13 +42,7 @@ pub fn install(ctx: &egui::Context) {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ])
     }));
-    let bold = load(fc_match("sans:bold").or_else(|| {
-        first_existing(&[
-            "/usr/share/fonts/opentype/inter/Inter-Bold.otf",
-            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        ])
-    }));
+    let bold = bold_bytes();
 
     let mut defs = FontDefinitions::default();
     if let Some(bytes) = regular {

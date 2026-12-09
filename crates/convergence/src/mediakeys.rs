@@ -92,6 +92,7 @@ fn run(shared: &Shared, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Result<(),
         grab(&conn, root, code);
     }
     let at_home = || *shared.mode.lock().unwrap() == Mode::Launcher;
+    let osd = crate::osd::spawn();
     let mut player_grabbed = false;
     let mut next_follow = Instant::now();
     let mut last_player: Option<(Key, Instant)> = None;
@@ -123,10 +124,10 @@ fn run(shared: &Shared, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Result<(),
             }
             last_player = Some((key, Instant::now()));
         }
-        let (tx, ctx) = (tx.clone(), ctx.clone());
+        let (tx, ctx, osd) = (tx.clone(), ctx.clone(), osd.clone());
         // Commands can take a moment: the next key isn't kept waiting.
         thread::spawn(move || {
-            let notice = if key.is_player() { player_key(key) } else { volume_key(key) };
+            let notice = if key.is_player() { player_key(key) } else { volume_key(key, osd.as_ref()) };
             if let Some(text) = notice {
                 let _ = tx.send(UiEvent::Notice(text));
                 ctx.request_repaint();
@@ -162,8 +163,9 @@ fn grab(conn: &RustConnection, root: Window, code: Keycode) {
 
 // ── volume ──────────────────────────────────────────────────────────────
 
-/// What the toast says.
-fn volume_key(key: Key) -> Option<String> {
+/// Change the volume and show it on the slider (`osd`), else say it in a
+/// toast (returned).
+fn volume_key(key: Key, osd: Option<&std::sync::mpsc::Sender<(u32, bool)>>) -> Option<String> {
     let state = if which("wpctl") {
         wpctl(key)
     } else if which("pactl") {
@@ -173,6 +175,9 @@ fn volume_key(key: Key) -> Option<String> {
     } else {
         return Some(tr!("volume.no_mixer"));
     }?;
+    if osd.is_some_and(|o| o.send(state).is_ok()) {
+        return None;
+    }
     Some(match state {
         (_, true) => tr!("volume.muted"),
         (n, false) => tr!("volume.level", n = n),

@@ -24,6 +24,7 @@ mod hotkey;
 mod audiofade;
 mod livecap;
 mod mediakeys;
+mod osd;
 mod state;
 mod systemapps;
 mod terminal;

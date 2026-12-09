@@ -370,6 +370,7 @@ dependencies = [
 name = "convergence"
 version = "1.0.4"
 dependencies = [
+ "ab_glyph",
  "convergence-core",
  "eframe",
  "gilrs",

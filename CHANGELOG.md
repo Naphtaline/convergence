@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.6
 
 - **Steam opens again under a desktop's window manager** (Cinnamon…).
   Its Big Picture window opened behind Convergence, which stayed on

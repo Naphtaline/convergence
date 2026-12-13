@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Steam opens again under a desktop's window manager** (Cinnamon…).
+  Its Big Picture window opened behind Convergence, which stayed on
+  "Steam is open". Convergence now brings it to the front as soon as it
+  appears.
+
 ## 1.0.5
 
 - **Volume slider.** The volume keys show a slider at the top of the

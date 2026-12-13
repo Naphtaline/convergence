@@ -832,6 +832,12 @@ impl LauncherApp {
         }
         f.next_check = now + Duration::from_secs(1);
         if crate::wmclose::window_titled(f.title) {
+            if !f.seen && self.ask.is_none() && self.running.is_some() {
+                // Its window is up: in front of the launcher, with the
+                // keyboard. A window manager (Cinnamon…) doesn't let it take
+                // the screen from a full-screen window by itself.
+                crate::wmclose::activate_app(self.app_pgid, Some(f.title));
+            }
             f.seen = true;
         } else if f.seen || f.until.is_some_and(|u| now >= u) {
             // Like the home button: our process (if any) is stopped, a

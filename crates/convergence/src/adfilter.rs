@@ -25,19 +25,25 @@ const FILES: &[(&str, &str)] = &[
 /// returns its folder; `None` if it couldn't be written (web apps then run
 /// without it).
 pub fn install(dir: &Path) -> Option<PathBuf> {
-    let target = dir.join(NAME);
-    match write(&target) {
+    install_files(dir, NAME, FILES)
+}
+
+/// Same for any extension shipped in the binary: `files` (name, content) in
+/// the folder `name`.
+pub(crate) fn install_files(dir: &Path, name: &str, files: &[(&str, &str)]) -> Option<PathBuf> {
+    let target = dir.join(name);
+    match write(&target, files) {
         Ok(()) => Some(target),
         Err(e) => {
-            eprintln!("convergence: can't write the YouTube ad filter to {}: {e}", target.display());
+            eprintln!("convergence: can't write the built-in extension {}: {e}", target.display());
             None
         }
     }
 }
 
-fn write(target: &Path) -> io::Result<()> {
+fn write(target: &Path, files: &[(&str, &str)]) -> io::Result<()> {
     fs::create_dir_all(target)?;
-    for (name, content) in FILES {
+    for (name, content) in files {
         let path = target.join(name);
         if fs::read_to_string(&path).ok().as_deref() != Some(*content) {
             fs::write(&path, content)?;

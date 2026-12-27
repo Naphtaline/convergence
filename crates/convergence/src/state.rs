@@ -60,6 +60,15 @@ impl Shared {
         self.set_mode(Mode::Launcher);
     }
 
+    /// Back home with the foreground app left open in the background;
+    /// returns its process group.
+    pub fn keep_open(&self) -> Option<i32> {
+        let pgid = self.supervisor.lock().unwrap().suspend()?;
+        *self.asking.lock().unwrap() = None;
+        self.set_mode(Mode::Launcher);
+        Some(pgid)
+    }
+
     /// Escape / Guide in an app: the pad goes to the launcher, which asks
     /// whether to quit. False when no app is in front (or already asking).
     pub fn ask_quit(&self) -> bool {

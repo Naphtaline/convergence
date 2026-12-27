@@ -27,6 +27,7 @@ fn main() {
         extensions_dir: std::env::temp_dir().join("convergence-demo-extensions"),
         extra_args: std::env::var("CONVERGENCE_EXTRA").map(|s| s.split(' ').map(String::from).collect()).unwrap_or_default(),
         youtube_ad_filter: None,
+        background_pause: None,
     };
     let spec = launch::build(&app, Some(&browser)).unwrap();
     println!("{} {}", spec.program, spec.args.join(" "));

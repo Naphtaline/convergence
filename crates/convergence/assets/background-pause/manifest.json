@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Convergence background pause",
+  "version": "1.0.0",
+  "description": "While Convergence keeps an app open in the background, pauses its videos and music and mutes its tabs.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1NfqOeCKgRDjMQlutSBz8LVbxLDiQHwJQCcN8mhMH41vwPvYuL16s4ujA/e4BQy94BxtUPEcoEnqEJ8Y+I+vcwdQJ4Kb/S1RSY8r2SIbU/NUORg8dkgMYs7Eo4Ev7exPH9A2nu7Tr3gcF34euf10vXJ5ixThXVtRspwx19CW5ZXaMlSmTBXM/oVMmiT0JT8HesJVB/0udaMEWWC/5eb2ggRB6HZKEmrsPCx09g89X5N39BSj09sfHnJsryQzL08XL+9UgvtL42rTYr/fvkaBhIHaQnQt/i6LjEWuDzBaELtjSM51+kL9YCNCEWnBWaDLR/vw62w/XiiZYl71wjdZ2QIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "media.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ]
+}

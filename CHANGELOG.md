@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Several web apps open at once.** Guide / Esc in a web app now offers
+  **Home** next to Quit: the app stays open in the background, its videos and
+  music paused and its tabs muted, and carries on from there when its tile is
+  opened again. When memory runs low, the app left the longest ago is closed.
 - **The controller is left entirely to apps that support it** (Steam, Kodi,
   and tiles with `controller = "passthrough"`). Guide and Back + Start no
   longer ask to quit them: they reach the app only, like Steam's own menu.

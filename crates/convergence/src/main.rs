@@ -12,6 +12,7 @@
 #[macro_use]
 mod i18n;
 mod adfilter;
+mod background;
 mod config;
 mod display;
 mod extensions;
@@ -24,6 +25,7 @@ mod hotkey;
 mod audiofade;
 mod livecap;
 mod mediakeys;
+mod memory;
 mod osd;
 mod state;
 mod systemapps;
@@ -95,6 +97,10 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
+    // Started by Chromium for the extension that pauses background apps.
+    if std::env::args().nth(1).is_some_and(|a| a.starts_with("chrome-extension://")) {
+        return background::native_host();
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
@@ -149,6 +155,7 @@ fn main() -> ExitCode {
         extensions_dir: paths::extensions_dir(),
         extra_args: cfg.chromium_args.clone(),
         youtube_ad_filter: adfilter::install(&paths::builtin_extensions_dir()),
+        background_pause: background::install(&paths::builtin_extensions_dir()),
     });
     let webapps_path = paths::webapps_file();
     let (added, webapps_warning) = webapps::load(&webapps_path);
@@ -167,6 +174,7 @@ fn main() -> ExitCode {
     };
 
     let shared = Arc::new(Shared::new());
+    let links = background::serve(paths::background_socket_path());
     let (tx, rx) = mpsc::channel::<UiEvent>();
 
     let viewport = egui::ViewportBuilder::default()
@@ -211,6 +219,7 @@ fn main() -> ExitCode {
             let webapps = ui::WebAppsFile { path: webapps_path, saved: added };
             Ok(Box::new(
                 ui::LauncherApp::new(labels, config, webapps, browser, ext, prefs, shared_for_ui, tx, rx, warnings)
+                    .background_links(links)
                     .fill_screen(!args.windowed),
             ))
         }),

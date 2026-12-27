@@ -46,6 +46,7 @@ empty = "No apps configured."
 empty_hint = "Add [[app]] blocks to {file}"
 running = "Running"
 closing = "Closing…"
+paused = "Paused"
 updates = { one = "Update", other = "{n} updates" }
 
 [tile]
@@ -70,6 +71,8 @@ escape = "Esc"
 [ask]
 title = "Quit {name}?"
 detail = "{name} keeps running until you confirm."
+detail_keep = "At home, {name} stays open, paused and muted."
+home = "Home"
 quit = "Quit"
 back = "Back to {name}"
 hint_pad = "A: choose · Guide or B: back to the app"
@@ -93,6 +96,7 @@ bridge_unavailable = "The controller can't drive this app ({error}). See the REA
 
 [launch]
 wait = "{name} is still closing, one moment…"
+freed = "{name} was closed to free memory."
 failed = "Can't open {name}: {error}"
 not_found = "Can't open {name}: “{program}” not found"
 exited = "{name} stopped (code {code})"

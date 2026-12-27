@@ -71,8 +71,15 @@ fn close_windows(pgid: i32) -> Result<usize, Box<dyn std::error::Error>> {
         conn.send_event(false, w, EventMask::NO_EVENT, msg)?;
         asked += 1;
     }
-    conn.flush()?;
+    delivered(&conn)?;
     Ok(asked)
+}
+
+/// Wait until the X server has handled what was sent. Without it, closing the
+/// connection right after a message may lose the message.
+fn delivered(conn: &Conn) -> Result<(), Box<dyn std::error::Error>> {
+    conn.get_input_focus()?.reply()?;
+    Ok(())
 }
 
 /// Process group of `pid`, from `/proc/<pid>/stat` (5th field, after the command name).
@@ -80,6 +87,31 @@ pub(crate) fn process_group(pid: i32) -> Option<i32> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let rest = &stat[stat.rfind(')')? + 1..];
     rest.split_whitespace().nth(2)?.parse().ok()
+}
+
+/// Minimize the windows of process group `pgid` (an app kept open in the
+/// background), so that they never show between two other apps; whether there
+/// was one. [`activate_app`] brings them back.
+pub fn minimize(pgid: i32) -> bool {
+    let run = || -> Result<bool, Box<dyn std::error::Error>> {
+        std::env::var_os("DISPLAY").ok_or("no display")?;
+        let (conn, screen) = x11rb::connect(None)?;
+        let root = conn.setup().roots[screen].root;
+        let atoms = atoms(&conn)?;
+        let change_state = conn.intern_atom(false, b"WM_CHANGE_STATE")?.reply()?.atom;
+        let mut found = false;
+        for w in top_windows(&conn, root, atoms.0)? {
+            if pid_of(&conn, w, atoms.1).is_some_and(|pid| process_group(pid as i32) == Some(pgid)) {
+                const ICONIC: u32 = 3;
+                let msg = ClientMessageEvent::new(32, w, change_state, [ICONIC, 0, 0, 0, 0]);
+                conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, msg)?;
+                found = true;
+            }
+        }
+        delivered(&conn)?;
+        Ok(found)
+    };
+    run().unwrap_or(false)
 }
 
 /// Is a window whose title contains `part` on screen? (Windows the window
@@ -100,8 +132,7 @@ pub fn close_titled(part: &str) -> bool {
         let (wm_protocols, wm_delete) = (atom(b"WM_PROTOCOLS")?, atom(b"WM_DELETE_WINDOW")?);
         let msg = ClientMessageEvent::new(32, w, wm_protocols, [wm_delete, x11rb::CURRENT_TIME, 0, 0, 0]);
         conn.send_event(false, w, EventMask::NO_EVENT, msg)?;
-        conn.flush()?;
-        Ok(())
+        delivered(conn)
     });
     sent.unwrap_or(0) > 0
 }
@@ -305,7 +336,15 @@ fn activate_where(pick: impl Fn(&Conn, Window, Atoms) -> bool) -> Result<bool, B
     let msg = ClientMessageEvent::new(32, w, atoms.4, [2, x11rb::CURRENT_TIME, 0, 0, 0]);
     conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, msg)?;
     // Checked: waits for the server, so the focus is set before we go on.
-    conn.set_input_focus(InputFocus::PARENT, w, x11rb::CURRENT_TIME)?.check()?;
+    let focused = conn.set_input_focus(InputFocus::PARENT, w, x11rb::CURRENT_TIME)?.check();
+    if focused.is_err() {
+        // A minimized window can't have the focus yet: the window manager
+        // gives it along with the window. Any other failure is one.
+        use x11rb::protocol::xproto::MapState;
+        if conn.get_window_attributes(w)?.reply()?.map_state == MapState::VIEWABLE {
+            conn.set_input_focus(InputFocus::PARENT, w, x11rb::CURRENT_TIME)?.check()?;
+        }
+    }
     Ok(true)
 }
 

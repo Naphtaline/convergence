@@ -37,6 +37,7 @@ empty = "Aucune appli configurée."
 empty_hint = "Ajoute des blocs [[app]] dans {file}"
 running = "En cours"
 closing = "Fermeture…"
+paused = "En pause"
 updates = { one = "Mise à jour", other = "{n} mises à jour" }
 
 [tile]
@@ -61,6 +62,8 @@ escape = "Échap"
 [ask]
 title = "Quitter {name} ?"
 detail = "{name} reste ouvert tant que tu ne confirmes pas."
+detail_keep = "À l'accueil, {name} reste ouvert, en pause et sans le son."
+home = "Accueil"
 quit = "Quitter"
 back = "Revenir à {name}"
 hint_pad = "A : choisir · Guide ou B : revenir à l'appli"
@@ -84,6 +87,7 @@ bridge_unavailable = "La manette ne peut pas piloter cette appli ({error}). Voir
 
 [launch]
 wait = "{name} se ferme encore, un instant…"
+freed = "{name} a été fermé pour libérer de la mémoire."
 failed = "Impossible de lancer {name} : {error}"
 not_found = "Impossible de lancer {name} : « {program} » est introuvable"
 exited = "{name} s'est arrêté (code {code})"

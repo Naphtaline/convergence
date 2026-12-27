@@ -63,10 +63,19 @@ pub fn profiles_dir() -> PathBuf {
 
 /// Control socket (`convergence home`).
 pub fn socket_path() -> PathBuf {
+    runtime_file("")
+}
+
+/// Socket of the web apps' extension that pauses them in the background.
+pub fn background_socket_path() -> PathBuf {
+    runtime_file("-background")
+}
+
+fn runtime_file(what: &str) -> PathBuf {
     let dir = match env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
         Some(p) if p.is_absolute() => p,
         _ => env::temp_dir(),
     };
     let user = env::var("USER").unwrap_or_else(|_| "user".into());
-    dir.join(format!("{APP}-{user}.sock"))
+    dir.join(format!("{APP}-{user}{what}.sock"))
 }

@@ -36,6 +36,7 @@ empty = "No hay apps configuradas."
 empty_hint = "Añade bloques [[app]] en {file}"
 running = "Abierta"
 closing = "Cerrando…"
+paused = "En pausa"
 updates = { one = "Actualización", other = "{n} actualizaciones" }
 
 [tile]
@@ -60,6 +61,8 @@ escape = "Esc"
 [ask]
 title = "¿Salir de {name}?"
 detail = "{name} sigue abierto hasta que confirmes."
+detail_keep = "En el inicio, {name} sigue abierto, en pausa y sin sonido."
+home = "Inicio"
 quit = "Salir"
 back = "Volver a {name}"
 hint_pad = "A: elegir · Guide o B: volver a la app"
@@ -83,6 +86,7 @@ bridge_unavailable = "El mando no puede controlar esta app ({error}). Consulta e
 
 [launch]
 wait = "{name} aún se está cerrando, un momento…"
+freed = "{name} se ha cerrado para liberar memoria."
 failed = "No se puede abrir {name}: {error}"
 not_found = "No se puede abrir {name}: no se encuentra «{program}»"
 exited = "{name} se ha detenido (código {code})"

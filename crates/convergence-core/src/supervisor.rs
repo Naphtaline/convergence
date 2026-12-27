@@ -1,4 +1,6 @@
 //! Runs exactly one foreground app and can always take the user back home.
+//! Apps may also be kept open in the background ([`Supervisor::suspend`]),
+//! and brought back later ([`Supervisor::resume`]).
 //!
 //! Every app is started in its own process group, so stopping it also stops
 //! its helpers (Chromium renderers/zygotes, wrapper scripts, …). If the
@@ -76,6 +78,10 @@ pub struct Supervisor {
     close_grace: Duration,
     /// Apps being closed in the background (see [`Supervisor::stop_in_background`]).
     closing: Vec<JoinHandle<()>>,
+    /// Apps kept open behind the launcher or another app.
+    background: Vec<Running>,
+    /// Background apps being closed, by process group.
+    closing_background: Vec<(i32, JoinHandle<()>)>,
 }
 
 impl Default for Supervisor {
@@ -93,6 +99,8 @@ impl Supervisor {
             close_hook: None,
             close_grace: Duration::from_secs(5),
             closing: Vec::new(),
+            background: Vec::new(),
+            closing_background: Vec::new(),
         }
     }
 
@@ -198,6 +206,78 @@ impl Supervisor {
         self.pending = None;
     }
 
+    /// Keep the foreground app open in the background: it is no longer the
+    /// foreground app, but runs on. Returns its process group.
+    pub fn suspend(&mut self) -> Option<i32> {
+        let r = self.running.take()?;
+        let pgid = r.pgid;
+        self.background.push(r);
+        Some(pgid)
+    }
+
+    /// Bring the background app of process group `pgid` back to the
+    /// foreground, as tile `app_index`. False if it is gone, or if another
+    /// app is in the foreground.
+    pub fn resume(&mut self, pgid: i32, app_index: usize) -> bool {
+        if self.running.is_some() {
+            return false;
+        }
+        let Some(i) = self.background.iter().position(|r| r.pgid == pgid) else { return false };
+        let mut r = self.background.remove(i);
+        if !r.refresh() {
+            return false;
+        }
+        r.app_index = app_index;
+        self.pending = None;
+        self.running = Some(r);
+        true
+    }
+
+    /// Non-blocking. Process groups of the background apps that quit by
+    /// themselves since the last call.
+    pub fn poll_background(&mut self) -> Vec<i32> {
+        let mut gone = Vec::new();
+        self.background.retain_mut(|r| {
+            let alive = r.refresh();
+            if !alive {
+                gone.push(r.pgid);
+            }
+            alive
+        });
+        gone
+    }
+
+    /// Close a background app, without waiting. `close` asks it to close
+    /// itself (see [`CloseHook`]; the supervisor's own hook is about the
+    /// foreground app); then come the signals.
+    pub fn close_background(&mut self, pgid: i32, close: fn(i32) -> bool) {
+        let Some(i) = self.background.iter().position(|r| r.pgid == pgid) else { return };
+        let r = self.background.remove(i);
+        let (close_grace, grace) = (self.close_grace, self.grace);
+        let spawned = thread::Builder::new().name("app-close".into()).spawn(move || {
+            drop(shut_down(r, Some(&close), close_grace, grace));
+        });
+        if let Ok(handle) = spawned {
+            self.closing_background.push((pgid, handle));
+        }
+    }
+
+    /// Close every background app, and wait for them.
+    pub fn close_all_background(&mut self, close: fn(i32) -> bool) {
+        for pgid in self.background.iter().map(|r| r.pgid).collect::<Vec<_>>() {
+            self.close_background(pgid, close);
+        }
+        for (_, h) in self.closing_background.drain(..) {
+            let _ = h.join();
+        }
+    }
+
+    /// Process groups of the background apps still being closed.
+    pub fn closing_background(&mut self) -> Vec<i32> {
+        self.closing_background.retain(|(_, h)| !h.is_finished());
+        self.closing_background.iter().map(|(pgid, _)| *pgid).collect()
+    }
+
     /// An app is still being closed in the background.
     pub fn is_closing(&mut self) -> bool {
         self.closing.retain(|h| !h.is_finished());
@@ -250,6 +330,7 @@ impl Drop for Supervisor {
     fn drop(&mut self) {
         self.stop();
         self.wait_closing();
+        self.close_all_background(|_| false);
     }
 }
 
@@ -372,6 +453,38 @@ mod tests {
         assert_eq!(s.current(), Some((1, "b")));
         assert!(s.poll().is_none(), "replacement does not leak a stale report");
         s.stop();
+    }
+
+    #[test]
+    fn apps_kept_in_the_background() {
+        let mut s = Supervisor::new().with_grace(Duration::from_millis(300));
+        s.launch(0, "a", &sh("sleep 30")).unwrap();
+        let a = s.suspend().unwrap();
+        assert!(!s.is_running() && s.suspend().is_none());
+        assert!(s.poll().is_none(), "still open: nothing to report");
+        s.launch(1, "b", &sh("sleep 30")).unwrap();
+        assert!(!s.resume(a, 0), "one foreground app at a time");
+        let b = s.suspend().unwrap();
+        assert!(s.poll_background().is_empty(), "launching b left a alone");
+        assert!(s.resume(a, 5));
+        assert_eq!((s.current(), s.pgid()), (Some((5, "a")), Some(a)));
+        s.close_background(b, |_| false);
+        assert_eq!(s.closing_background(), [b]);
+        s.close_all_background(|_| false);
+        assert!(s.closing_background().is_empty() && !sys::group_alive(b));
+        assert!(s.is_running(), "the foreground app is left alone");
+        s.stop();
+    }
+
+    #[test]
+    fn background_app_that_quits_is_told_once() {
+        let mut s = Supervisor::new();
+        s.launch(0, "short", &sh("sleep 0.1")).unwrap();
+        let pgid = s.suspend().unwrap();
+        thread::sleep(Duration::from_millis(400));
+        assert_eq!(s.poll_background(), [pgid]);
+        assert!(s.poll_background().is_empty());
+        assert!(!s.resume(pgid, 0));
     }
 
     #[test]

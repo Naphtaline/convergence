@@ -64,7 +64,14 @@ pub struct BrowserSettings {
     /// Unpacked extension removing YouTube TV's ads, loaded by every web
     /// app tile that opens youtube.com (whatever its `extensions` list says).
     pub youtube_ad_filter: Option<PathBuf>,
+    /// Unpacked extension pausing and muting an app left open in the
+    /// background, loaded by every Chromium window.
+    pub background_pause: Option<PathBuf>,
 }
+
+/// Tells the programs an app starts (the extension's native messaging host)
+/// which app they belong to.
+pub const APP_ID_VAR: &str = "CONVERGENCE_APP_ID";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchError {
@@ -112,7 +119,7 @@ pub fn build(app: &AppEntry, browser: Option<&BrowserSettings>) -> Result<Launch
             Ok(LaunchSpec {
                 program: b.executable.to_string_lossy().into_owned(),
                 args,
-                env: Vec::new(),
+                env: vec![(APP_ID_VAR.into(), app.id.clone())],
                 prepare_dir: Some(profile),
             })
         }
@@ -133,7 +140,7 @@ pub fn build(app: &AppEntry, browser: Option<&BrowserSettings>) -> Result<Launch
             Ok(LaunchSpec {
                 program: b.executable.to_string_lossy().into_owned(),
                 args,
-                env: Vec::new(),
+                env: vec![(APP_ID_VAR.into(), app.id.clone())],
                 prepare_dir: Some(profile),
             })
         }
@@ -208,6 +215,7 @@ fn load_extensions(app: &AppEntry, b: &BrowserSettings) -> Option<String> {
             dirs.push(filter.clone());
         }
     }
+    dirs.extend(b.background_pause.iter().filter(|p| p.join("manifest.json").is_file()).cloned());
     for e in &app.extensions {
         let p = match e.strip_prefix("~/") {
             Some(rest) => env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(rest),
@@ -248,6 +256,7 @@ mod tests {
             extensions_dir: "/home/tv/.local/share/convergence/extensions".into(),
             extra_args: vec!["--enable-features=VaapiVideoDecoder".into()],
             youtube_ad_filter: None,
+            background_pause: None,
         }
     }
 
@@ -353,6 +362,15 @@ mod tests {
         assert_eq!(load("webapp", "https://example.org/?u=www.youtube.com", &[]), None);
         // The browser only loads what Settings installed.
         assert_eq!(load("browser", "https://www.youtube.com", &[]), Some(format!("--load-extension={}", ublock.display())));
+        // Pausing in the background is for all of them.
+        let mut b = b.clone();
+        b.background_pause = Some(filter.clone());
+        for kind in ["webapp", "browser"] {
+            let a = app(kind, |r| r.url = Some("https://example.org".into()));
+            let s = build(&a, Some(&b)).unwrap();
+            assert!(s.args.iter().any(|x| x.starts_with("--load-extension=") && x.contains(&filter.display().to_string())));
+            assert_eq!(s.env, [(APP_ID_VAR.to_string(), a.id.clone())]);
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -265,6 +265,12 @@ fn parse_amixer(out: &str) -> Option<(u32, bool)> {
 
 const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
 
+/// Not the browsers: at home, they are web apps paused in the background.
+fn is_home_player(name: &str) -> bool {
+    const BROWSERS: [&str; 5] = ["chrom", "brave", "edge", "vivaldi", "msedge"];
+    name.strip_prefix(MPRIS_PREFIX).is_some_and(|n| !BROWSERS.iter().any(|b| n.to_ascii_lowercase().starts_with(b)))
+}
+
 /// Send the key to the player playing (else paused, else any).
 fn player_key(key: Key) -> Option<String> {
     let method = match key {
@@ -279,7 +285,7 @@ fn player_key(key: Key) -> Option<String> {
         "dbus-send",
         &["--session", "--print-reply", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.ListNames"],
     )?;
-    let players: Vec<String> = parse_names(&names).into_iter().filter(|n| n.starts_with(MPRIS_PREFIX)).collect();
+    let players: Vec<String> = parse_names(&names).into_iter().filter(|n| is_home_player(n)).collect();
     let status = |name: &str| {
         run_cmd(
             "dbus-send",
@@ -346,6 +352,9 @@ mod tests {
     fn players() {
         let names = "method return time=1 sender=org.freedesktop.DBus\n   array [\n      string \"org.freedesktop.DBus\"\n      string \":1.7\"\n      string \"org.mpris.MediaPlayer2.spotifyd.instance42\"\n   ]\n";
         assert_eq!(parse_names(names), ["org.freedesktop.DBus", ":1.7", "org.mpris.MediaPlayer2.spotifyd.instance42"]);
+        assert!(is_home_player("org.mpris.MediaPlayer2.spotifyd.instance42"));
+        assert!(!is_home_player("org.mpris.MediaPlayer2.chromium.instance1234"));
+        assert!(!is_home_player("org.freedesktop.DBus"));
         let reply = |s: &str| format!("method return\n   variant       string \"{s}\"\n");
         let p = |v: &[(&str, &str)]| v.iter().map(|(s, n)| (reply(s), n.to_string())).collect::<Vec<_>>();
         assert_eq!(pick_player(&p(&[("Stopped", "a"), ("Playing", "b"), ("Paused", "c")])), Some("b"));

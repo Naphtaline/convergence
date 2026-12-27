@@ -14,6 +14,9 @@ keyboard and trackpad.
 
 - **Web apps**: any site becomes a tile, opened full screen in Chromium with
   its own profile, so logins are kept.
+- **Several web apps at once**: go home and a web app can stay open, paused
+  and muted, to be picked up where you left it. When memory runs low, the
+  one left the longest ago is closed.
 - **YouTube without ads**: the YouTube tile opens the TV interface, made for
   a controller. Convergence's own filter removes its video ads and the
   sponsored tiles on its home screens, with nothing to install.
@@ -33,9 +36,8 @@ keyboard and trackpad.
   orange dot leads to them in Settings, where **A** installs them. Convergence
   shows a progress bar, then restarts into the new version.
 - **Controller everywhere**: inside apps, the pad works as a keyboard and
-  mouse. The central **Guide** button (or **Esc** on a keyboard) asks whether
-  to quit the app: confirm to go home, or press it again to carry on where
-  you were. Apps that support a pad themselves (Steam, Kodi) have it all to
+  mouse. The central **Guide** button (or **Esc** on a keyboard) offers to go
+  home or quit the app; press it again to carry on where you were. Apps that support a pad themselves (Steam, Kodi) have it all to
   themselves.
 
 Everything is set up from the **Settings** tile:
@@ -167,12 +169,19 @@ reboot. To go back to GDM: `sudo dpkg-reconfigure lightdm` on Ubuntu,
 | Right stick · RT / LT | – | mouse · left / right click |
 | **Guide**, or **Back** + **Start** | – | **asks to quit the app** (see below) |
 
-Over an app, the question has two buttons: **Quit** (A, Enter) and **Back
-to the app** (Guide or B again, Esc again). The app keeps running,
-untouched, until you confirm, and keeps playing behind the question. Quit
-zooms out of the app, still playing, into its tile while its sound fades
-out; home is back at once, the app finishes closing in the background, and
-no other app opens until it is closed.
+Over an app, the question has these buttons: **Home** (web apps only),
+**Quit** and **Back to the app** (also Guide or B again, Esc again). The app
+keeps running, untouched, until you choose, and keeps playing behind the
+question.
+
+**Home** leaves the web app open in the background: its videos and music are
+paused, its tabs muted, and its tile says "Paused". Open the tile again to
+carry on. As many web apps stay open as memory allows: when an app needs
+room to open, or memory runs low, those left the longest ago are closed.
+
+**Quit** zooms out of the app, still playing, into its tile while its sound
+fades out; home is back at once, the app finishes closing in the background,
+and no other app opens until it is closed.
 
 Steam, Kodi and tiles with `controller = "passthrough"` read the pad
 themselves: Convergence ignores it completely there, Guide included. Go home
@@ -230,6 +239,13 @@ scripts and removes the ad schedule from the player data (`adPlacements`,
 the screens listing videos. Chromium's log
 (`--enable-logging=stderr`) shows how many entries it removed. The controller is read on its
 own thread, so Guide works whatever web app is in front.
+
+Web apps in the background are paused by another small extension,
+[`assets/background-pause`](crates/convergence/assets/background-pause/),
+loaded by every Chromium window. The shell tells it when through Chromium's
+native messaging: Chromium starts `convergence` as a relay, declared in the
+app's profile for this extension only, so nothing listens on the network.
+Browsers that refuse `--load-extension` (Google Chrome) only get **Quit**.
 
 Spotify Connect is spotifyd, run by the shell while the home screen is on
 screen and stopped (SIGINT) as soon as an app opens, so only one of them

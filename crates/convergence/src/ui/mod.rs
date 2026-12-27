@@ -106,12 +106,38 @@ pub struct PrefsFile {
 /// "Quit this app?", over the app (Escape / Guide while it runs).
 struct Ask {
     since: Instant,
-    /// Focus on "Quit" (else on "Back to the app").
-    quit: bool,
+    /// The answers offered, from left to right.
+    choices: &'static [Choice],
+    /// The one with the focus.
+    focus: usize,
     /// The app's picture, dimmed behind the question, when it can't be
     /// followed live ([`LauncherApp::live`]).
     shot: Option<egui::TextureHandle>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    /// Home, the app left open in the background.
+    KeepOpen,
+    Quit,
+    Back,
+}
+
+/// A web app left open in the background, paused and muted.
+struct Kept {
+    id: String,
+    /// Its tile.
+    index: usize,
+    pgid: i32,
+    since: Instant,
+    /// Its window is still to be minimized, from then on (it zooms out
+    /// first).
+    hide_at: Option<Instant>,
+}
+
+/// How long a window to minimize is waited for (left while still opening).
+const HIDE_WAIT: Duration = Duration::from_secs(20);
+const MEMORY_CHECK: Duration = Duration::from_secs(3);
 
 /// Escape held down when the question opens must not answer it at once.
 const ASK_GUARD: Duration = Duration::from_millis(300);
@@ -193,6 +219,15 @@ pub struct LauncherApp {
     live: Option<crate::livecap::LiveCapture>,
     /// Process group of the app in front, to find its window.
     app_pgid: Option<i32>,
+    /// Web apps open in the background, the one left first first.
+    kept: Vec<Kept>,
+    /// Those being closed (id, process group), to free memory.
+    leaving: Vec<(String, i32)>,
+    /// To the extension pausing the web apps in the background.
+    links: crate::background::Links,
+    /// The app brought back shows then, once its tile has zoomed in.
+    show_at: Option<Instant>,
+    next_memory_check: Instant,
 }
 
 /// See [`LauncherApp::following`].
@@ -271,7 +306,17 @@ impl LauncherApp {
             transition_tile: None,
             live: None,
             app_pgid: None,
+            kept: Vec::new(),
+            leaving: Vec::new(),
+            links: Default::default(),
+            show_at: None,
+            next_memory_check: Instant::now(),
         }
+    }
+
+    pub fn background_links(mut self, links: crate::background::Links) -> Self {
+        self.links = links;
+        self
     }
 
     fn notify(&mut self, text: impl Into<String>, error: bool) {
@@ -284,10 +329,13 @@ impl LauncherApp {
     fn action(&mut self, ctx: &egui::Context, a: UiAction) {
         if let Some(ask) = self.ask.as_mut() {
             match a {
-                UiAction::Move(Dir::Left | Dir::Right) => ask.quit = !ask.quit,
+                UiAction::Move(Dir::Left) => ask.focus = ask.focus.saturating_sub(1),
+                UiAction::Move(Dir::Right) => ask.focus = (ask.focus + 1).min(ask.choices.len() - 1),
                 UiAction::Move(_) => {}
-                UiAction::Activate if ask.quit => self.home(ctx),
-                UiAction::Activate => self.resume(),
+                UiAction::Activate => {
+                    let choice = ask.choices[ask.focus];
+                    self.answer(ctx, choice);
+                }
                 UiAction::Back if ask.since.elapsed() >= ASK_GUARD => self.resume(),
                 UiAction::Back => {}
             }
@@ -324,6 +372,14 @@ impl LauncherApp {
                     self.carousel.set(0);
                 }
             }
+        }
+    }
+
+    fn answer(&mut self, ctx: &egui::Context, choice: Choice) {
+        match choice {
+            Choice::KeepOpen => self.keep_open(ctx),
+            Choice::Quit => self.home(ctx),
+            Choice::Back => self.resume(),
         }
     }
 
@@ -449,8 +505,8 @@ impl LauncherApp {
         }
     }
 
-    /// Home tiles after the added web apps changed (nothing runs meanwhile:
-    /// the settings screen is only shown at home).
+    /// Home tiles after the added web apps changed (no app is in front
+    /// meanwhile: the settings screen is only shown at home).
     fn rebuild_tiles(&mut self) {
         let focused = self.apps.get(self.carousel.focus).map(|a| a.id.clone());
         let system = crate::systemapps::installed_tiles(&self.config_apps);
@@ -459,6 +515,13 @@ impl LauncherApp {
             self.notify(w, true);
         }
         self.apps = apps;
+        // Apps in the background follow their tile, or close with it.
+        for i in (0..self.kept.len()).rev() {
+            match self.apps.iter().position(|a| a.id == self.kept[i].id) {
+                Some(index) => self.kept[i].index = index,
+                None => self.close_kept(i),
+            }
+        }
         let layout = self.prefs.prefs.layout();
         self.carousel = Carousel::new(self.apps.len()).with_layout(layout);
         // Stay on the same tile (the Paramètres one, usually).
@@ -584,10 +647,32 @@ impl LauncherApp {
             self.open_settings(ctx, index);
             return;
         }
+        let (id, browser) = (app.id.clone(), app.kind.uses_browser());
+        if browser && self.running == Some(index) {
+            self.resume(); // `convergence launch` of the app in front
+            return;
+        }
+        if self.running.is_some() && self.can_keep_open() {
+            self.keep_open(ctx);
+        }
+        if let Some(k) = self.kept.iter().position(|k| k.id == id) {
+            if self.reopen(ctx, k, index) {
+                return;
+            }
+        }
+        if self.leaving.iter().any(|(left, _)| *left == id) {
+            let name = self.apps[index].name.clone();
+            self.notify(tr!("launch.wait", name = name), false);
+            return;
+        }
         if let Some(name) = self.closing.and_then(|i| self.app_at(i)).map(|a| a.name.clone()) {
             self.notify(tr!("launch.wait", name = name), false);
             return;
         }
+        self.make_room(if browser { crate::memory::WEB_APP } else { crate::memory::NATIVE_APP });
+        // Never minimized under the zoom of the next app.
+        self.hide_kept(true);
+        let Some(app) = self.app_at(index) else { return };
         let spec = match launch::build(app, self.browser.as_ref()) {
             Ok(s) => s,
             Err(e) => {
@@ -597,10 +682,12 @@ impl LauncherApp {
             }
         };
         let name = app.name.clone();
-        let mode = match app.controller {
-            ControllerMode::Keyboard => Mode::Keyboard { back: app.back },
-            ControllerMode::Passthrough => Mode::Passthrough,
-        };
+        let mode = pad_mode(app);
+        if let Some(profile) = spec.prepare_dir.as_deref().filter(|_| browser) {
+            if let Err(e) = crate::background::prepare_profile(profile) {
+                eprintln!("convergence: {name} can't stay open in the background: {e}");
+            }
+        }
         let result = self.shared.supervisor.lock().unwrap().launch(index, &name, &spec);
         match result {
             Ok(()) => {
@@ -636,6 +723,127 @@ impl LauncherApp {
         ctx.request_repaint();
     }
 
+    /// Whether the app in front can stay open in the background: a web app
+    /// whose extension is there to pause and mute it.
+    fn can_keep_open(&self) -> bool {
+        self.running.and_then(|i| self.app_at(i)).is_some_and(|a| a.kind.uses_browser() && self.links.connected(&a.id))
+    }
+
+    /// Home, the web app in front staying open: paused and muted once it has
+    /// zoomed out.
+    fn keep_open(&mut self, ctx: &egui::Context) {
+        let Some((index, id)) = self.running.and_then(|i| Some((i, self.app_at(i)?.id.clone()))) else { return };
+        let Some(pgid) = self.shared.keep_open() else { return self.home(ctx) };
+        let shot = self.ask.take().and_then(|a| a.shot);
+        self.show_at = None;
+        let now = Instant::now();
+        self.kept.push(Kept { id, index, pgid, since: now, hide_at: Some(now + crate::state::CLOSE_DELAY) });
+        // Another app may still be closing: not this one.
+        let closing = self.closing;
+        self.returned(ctx, shot);
+        self.closing = closing;
+    }
+
+    /// Bring `kept[k]` back in front, as tile `index`. False if it is gone.
+    fn reopen(&mut self, ctx: &egui::Context, k: usize, index: usize) -> bool {
+        let kept = self.kept.remove(k);
+        if !self.shared.supervisor.lock().unwrap().resume(kept.pgid, index) {
+            self.links.forget(&kept.id);
+            return false;
+        }
+        self.hide_kept(true);
+        self.settings_open = false;
+        self.carousel.set(index);
+        self.running = Some(index);
+        self.launched_at = None;
+        self.live = None;
+        self.following = None;
+        self.app_pgid = Some(kept.pgid);
+        self.transition = Some(Transition { index, start: Instant::now(), out: false, shot: None });
+        self.show_at = Some(Instant::now() + Duration::from_secs_f32(ZOOM_IN));
+        *self.shared.stop_command.lock().unwrap() = None;
+        self.shared.set_mode(pad_mode(&self.apps[index]));
+        ctx.request_repaint();
+        true
+    }
+
+    /// The app brought back, in front and playing on, once `show_at` is due
+    /// (or `now`).
+    fn show_reopened(&mut self, now: bool) {
+        if !self.show_at.is_some_and(|at| now || Instant::now() >= at) {
+            return;
+        }
+        self.show_at = None;
+        crate::wmclose::activate_app(self.app_pgid, None);
+        if let Some(app) = self.running.and_then(|i| self.app_at(i)) {
+            self.links.set_away(&app.id, false);
+        }
+    }
+
+    /// Pause and mute the apps just left, and minimize their windows, once
+    /// they have zoomed out (or `now`).
+    fn hide_kept(&mut self, now: bool) {
+        let t = Instant::now();
+        for k in &mut self.kept {
+            if !k.hide_at.is_some_and(|at| now || t >= at) {
+                continue;
+            }
+            self.links.set_away(&k.id, true);
+            let done = crate::wmclose::minimize(k.pgid) || k.since.elapsed() >= HIDE_WAIT;
+            // No window yet: one still opening.
+            k.hide_at = (!done).then(|| t + Duration::from_millis(300));
+        }
+    }
+
+    /// Close `kept[k]`, cleanly, without waiting for it.
+    fn close_kept(&mut self, k: usize) {
+        let kept = self.kept.remove(k);
+        // (Not the supervisor's own way: it is about the app in front.)
+        self.shared.supervisor.lock().unwrap().close_background(kept.pgid, crate::wmclose::request_close);
+        self.links.forget(&kept.id);
+        self.leaving.push((kept.id, kept.pgid));
+    }
+
+    /// Close background apps, the one left first first, until `need` MiB are
+    /// available.
+    fn make_room(&mut self, need: u64) {
+        if self.kept.is_empty() {
+            return;
+        }
+        let Some(available) = crate::memory::available().filter(|a| *a < need) else { return };
+        let sizes: Vec<u64> = self.kept.iter().map(|k| crate::memory::used_by(k.pgid)).collect();
+        for _ in 0..crate::memory::to_close(available, need, &sizes) {
+            let name = self.app_at(self.kept[0].index).map(|a| a.name.clone()).unwrap_or_default();
+            eprintln!("convergence: closing {name} to free memory ({available} MiB available, {need} wanted)");
+            self.close_kept(0);
+            self.notify(tr!("launch.freed", name = name), false);
+        }
+    }
+
+    /// Per frame: the apps in the background.
+    fn poll_kept(&mut self) {
+        self.show_reopened(false);
+        self.hide_kept(false);
+        if self.kept.is_empty() && self.leaving.is_empty() {
+            return;
+        }
+        // try_lock: see poll_app.
+        let Ok((gone, closing)) = self.shared.supervisor.try_lock().map(|mut s| (s.poll_background(), s.closing_background()))
+        else {
+            return;
+        };
+        for k in self.kept.iter().filter(|k| gone.contains(&k.pgid)) {
+            self.links.forget(&k.id);
+        }
+        self.kept.retain(|k| !gone.contains(&k.pgid));
+        self.leaving.retain(|(_, pgid)| closing.contains(pgid));
+        // One at a time: what a closing app frees isn't available yet.
+        if self.leaving.is_empty() && Instant::now() >= self.next_memory_check {
+            self.next_memory_check = Instant::now() + MEMORY_CHECK;
+            self.make_room(crate::memory::LOW);
+        }
+    }
+
     /// Close the foreground app and come back.
     /// Home is back at once; the app closes in the background.
     fn home(&mut self, ctx: &egui::Context) {
@@ -653,6 +861,7 @@ impl LauncherApp {
             }
             return;
         }
+        self.show_reopened(true);
         // Followed while the app is still in front (what is covered before
         // isn't kept); else a still picture.
         self.live = self.follow_app(ctx);
@@ -661,7 +870,9 @@ impl LauncherApp {
         } else {
             crate::wmclose::screenshot().map(|img| ctx.load_texture("ask-shot", img, egui::TextureOptions::LINEAR))
         };
-        self.ask = Some(Ask { since: Instant::now(), quit: true, shot });
+        let choices: &[Choice] =
+            if self.can_keep_open() { &[Choice::KeepOpen, Choice::Quit, Choice::Back] } else { &[Choice::Quit, Choice::Back] };
+        self.ask = Some(Ask { since: Instant::now(), choices, focus: 0, shot });
         self.input = if pad { InputKind::Pad } else { InputKind::Keyboard };
         crate::wmclose::raise_own();
         ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -694,6 +905,13 @@ impl LauncherApp {
             }
             // The app's window may stay up while it closes: home goes over it.
             crate::wmclose::raise_own();
+        }
+        if self.show_at.take().is_some() {
+            // Left while it was being brought back: its next start isn't in
+            // the background.
+            if let Some(app) = self.running.and_then(|i| self.app_at(i)) {
+                self.links.forget(&app.id);
+            }
         }
         self.running = None;
         self.launched_at = None;
@@ -969,6 +1187,10 @@ impl LauncherApp {
             let state = if self.running == Some(i) {
                 Some(tr!("home.running"))
             } else if self.closing == Some(i) {
+                Some(tr!("home.closing"))
+            } else if self.kept.iter().any(|k| k.index == i) {
+                Some(tr!("home.paused"))
+            } else if self.leaving.iter().any(|(id, _)| *id == self.apps[i].id) {
                 Some(tr!("home.closing"))
             } else {
                 None
@@ -1265,44 +1487,51 @@ impl LauncherApp {
             }
             None => background(p, screen),
         }
-        let card = g.r(330.0, 190.0, 620.0, 290.0);
+        let keep = ask.choices.contains(&Choice::KeepOpen);
+        // 260 wide each, 20 apart, 40 on the sides.
+        let width = 60.0 + 280.0 * ask.choices.len() as f32;
+        let card = g.r(640.0 - width / 2.0, 190.0, width, 290.0);
         p.rect(card, Rounding::same(g.s(28.0)), Color32::from_rgb(0x10, 0x1c, 0x2c), Stroke::new(g.s(1.0), theme::LINE));
         let pal = theme::tile_palette(app.accent);
         icons::draw(p, &theme::local(card.min + vec2(g.s(10.0), g.s(10.0)), g.k), app.icon, pal.icon);
         let c = |x: f32, y: f32| pos2(card.min.x + g.s(x), card.min.y + g.s(y));
         text(p, c(110.0, 78.0), &tr!("ask.title", name = app.name), g.s(34.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
-        text(p, c(110.0, 114.0), &tr!("ask.detail", name = app.name), g.s(19.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+        let detail = if keep { tr!("ask.detail_keep", name = app.name) } else { tr!("ask.detail", name = app.name) };
+        text(p, c(110.0, 114.0), &detail, g.s(19.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
 
-        let buttons = [(true, tr!("ask.quit")), (false, tr!("ask.back", name = app.name))];
         let mut clicked = None;
         let mut hovered = None;
-        for (n, (quit, label)) in buttons.iter().enumerate() {
+        for (n, choice) in ask.choices.iter().enumerate() {
+            let label = match choice {
+                Choice::KeepOpen => tr!("ask.home"),
+                Choice::Quit => tr!("ask.quit"),
+                Choice::Back => tr!("ask.back", name = app.name),
+            };
             let rect = Rect::from_min_size(c(40.0 + n as f32 * 280.0, 148.0), vec2(g.s(260.0), g.s(64.0)));
-            let focused = ask.quit == *quit;
+            let focused = ask.focus == n;
             let t = ui.ctx().animate_bool_with_time(egui::Id::new(("ask-focus", n)), focused, 0.14);
             let fill = theme::lerp(Color32::from_rgb(0x16, 0x26, 0x38), theme::FOCUS_FILL, t);
             let stroke = Stroke::new(g.s(1.0 + 2.0 * t), theme::lerp(theme::LINE, theme::FOCUS, t));
             p.rect(rect, Rounding::same(g.s(16.0)), fill, stroke);
             let color = if focused { theme::TEXT } else { theme::MUTED };
-            text(p, rect.center() + vec2(0.0, g.s(10.0)), label, g.s(22.0), focused, color, Align2::CENTER_BOTTOM, 0.0);
+            let label = fit(p, &label, g.s(22.0), focused, rect.width() - g.s(24.0));
+            text(p, rect.center() + vec2(0.0, g.s(10.0)), &label, g.s(22.0), focused, color, Align2::CENTER_BOTTOM, 0.0);
             let resp = ui.interact(rect, egui::Id::new(("ask-button", n)), Sense::click());
             if resp.hovered() && self.input == InputKind::Mouse {
-                hovered = Some(*quit);
+                hovered = Some(n);
             }
             if resp.clicked() {
-                clicked = Some(*quit);
+                clicked = Some(*choice);
             }
         }
         let hint = if self.input == InputKind::Pad { tr!("ask.hint_pad") } else { tr!("ask.hint_keys") };
         text(p, c(40.0, 254.0), &hint, g.s(18.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
 
-        if let (Some(q), Some(ask)) = (hovered, self.ask.as_mut()) {
-            ask.quit = q;
+        if let (Some(n), Some(ask)) = (hovered, self.ask.as_mut()) {
+            ask.focus = n;
         }
-        match clicked {
-            Some(true) => self.home(&ui.ctx().clone()),
-            Some(false) => self.resume(),
-            None => {}
+        if let Some(choice) = clicked {
+            self.answer(&ui.ctx().clone(), choice);
         }
         let cursor = if self.input == InputKind::Mouse { CursorIcon::Default } else { CursorIcon::None };
         ui.ctx().output_mut(|o| o.cursor_icon = cursor);
@@ -1357,6 +1586,7 @@ impl eframe::App for LauncherApp {
         self.drain_events(ctx);
         self.background_update_check(ctx);
         self.poll_app(ctx);
+        self.poll_kept();
         if self.closing.is_some() && self.shared.supervisor.try_lock().is_ok_and(|mut s| !s.is_closing()) {
             self.closing = None;
         }
@@ -1370,7 +1600,9 @@ impl eframe::App for LauncherApp {
         self.keyboard(ctx);
         egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| self.draw(ui));
         // Repaint for the clock / toast / app polling; otherwise egui sleeps.
-        let next = if self.running.is_some() || self.closing.is_some() {
+        let next = if self.show_at.is_some() || self.kept.iter().any(|k| k.hide_at.is_some()) {
+            50
+        } else if self.running.is_some() || self.closing.is_some() || !self.leaving.is_empty() {
             400
         } else if self.toast.is_some() {
             250
@@ -1388,13 +1620,25 @@ impl eframe::App for LauncherApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.shared.go_home();
         // Closed for good before leaving (logins are saved on a clean close).
-        self.shared.supervisor.lock().unwrap().wait_closing();
+        let mut supervisor = self.shared.supervisor.lock().unwrap();
+        supervisor.close_all_background(crate::wmclose::request_close);
+        supervisor.wait_closing();
+        drop(supervisor);
         self.spotify.shutdown();
         let _ = std::fs::remove_file(convergence_core::paths::socket_path());
+        let _ = std::fs::remove_file(convergence_core::paths::background_socket_path());
     }
 }
 
 // ── drawing helpers ─────────────────────────────────────────────────────
+
+/// What the pad does in `app`.
+fn pad_mode(app: &AppEntry) -> Mode {
+    match app.controller {
+        ControllerMode::Keyboard => Mode::Keyboard { back: app.back },
+        ControllerMode::Passthrough => Mode::Passthrough,
+    }
+}
 
 fn background(p: &Painter, screen: Rect) {
     // Diagonal gradient (#14263b → #080d19) as a 4-vertex mesh.

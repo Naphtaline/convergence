@@ -265,6 +265,13 @@ title = "Terminal"
 detail = "Línea de comandos, para arreglar cosas a mano · {program}"
 none = "No se encontró ningún terminal: instala uno (xterm, por ejemplo)"
 
+[power]
+title = "Apagar"
+detail = "Apagar el ordenador"
+confirm = "A: confirmar apagado"
+going = "Apagando…"
+failed = "No se puede apagar: {error}"
+
 [system_add]
 title = "Añadir una app del sistema"
 subtitle = "Escribe para filtrar los programas instalados, o escribe un comando"

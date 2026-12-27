@@ -19,7 +19,8 @@
 //! │     a link / id / GitHub "owner/repo" installs directly
 //! ├─ Software update: new releases of Convergence (GitHub), installed
 //! │  with a progress bar, then the shell restarts into the new version
-//! └─ Terminal: opens one (not a page)
+//! ├─ Terminal: opens one (not a page)
+//! └─ Turn off: the computer, after a second A (not a page)
 //! ```
 //!
 //! Every page is a vertical list driven by the pad (up/down, A, B), the
@@ -197,7 +198,8 @@ enum Page {
     Spotify = 12,
 }
 
-/// Menu entries, in order. The terminal comes after them (not a page).
+/// Menu entries, in order. The terminal, then turning off, come after them
+/// (not pages).
 const MENU: [Page; 8] = [
     Page::Display,
     Page::Resolution,
@@ -208,6 +210,9 @@ const MENU: [Page; 8] = [
     Page::Extensions,
     Page::Update,
 ];
+
+const TERMINAL: usize = MENU.len();
+const POWER_OFF: usize = MENU.len() + 1;
 
 /// A resolution being tried: switched back unless kept in time (a TV that
 /// can't show it would otherwise stay black).
@@ -366,6 +371,8 @@ pub enum Outcome {
     /// Convergence was updated: close, to start again as the new version
     /// (once no app is running).
     Restart,
+    /// Turn the computer off.
+    PowerOff,
     /// Spotify Connect turned on / off: save it (and show this, if any).
     SetSpotify(bool, String),
 }
@@ -829,7 +836,7 @@ impl SettingsPage {
 
     fn len(&self) -> usize {
         match self.page {
-            Page::Menu => MENU.len() + 1,
+            Page::Menu => POWER_OFF + 1,
             Page::Display => 2,
             Page::Resolution => self.screen.as_ref().map_or(1, |o| o.modes.len().max(1)),
             Page::Update => 1,
@@ -912,7 +919,10 @@ impl SettingsPage {
                     return Outcome::Stay;
                 }
                 match self.page {
-                    Page::Menu => return Outcome::Close,
+                    Page::Menu => {
+                        self.confirm_remove = None;
+                        return Outcome::Close;
+                    }
                     Page::Display
                     | Page::Resolution
                     | Page::Update
@@ -1078,7 +1088,15 @@ impl SettingsPage {
 
     fn activate(&mut self, idx: usize, tx: &Sender<UiEvent>, ctx: &egui::Context) -> Outcome {
         match self.page {
-            Page::Menu if idx >= MENU.len() => match self.terminal.clone().and_then(crate::terminal::entry) {
+            Page::Menu if idx == POWER_OFF => {
+                // A second A turns off, like removing a tile.
+                if self.confirm_remove.take() == Some(POWER_OFF) {
+                    return Outcome::PowerOff;
+                }
+                self.confirm_remove = Some(POWER_OFF);
+                Outcome::Stay
+            }
+            Page::Menu if idx == TERMINAL => match self.terminal.clone().and_then(crate::terminal::entry) {
                 Some(app) => Outcome::Launch(app),
                 None => Outcome::Toast(tr!("terminal.none"), true),
             },
@@ -1848,6 +1866,15 @@ impl SettingsPage {
                             None => tr!("terminal.none"),
                         },
                     )))
+                    .chain(std::iter::once({
+                        let mut item = Item::button(&tr!("power.title"), &tr!("power.detail"));
+                        if self.confirm_remove == Some(POWER_OFF) {
+                            item.status = tr!("power.confirm");
+                            item.color = theme::FOCUS;
+                            item.strong = true;
+                        }
+                        item
+                    }))
                     .collect()
             }
             Page::WebApps => {
@@ -2683,10 +2710,10 @@ mod tests {
         p.action(UiAction::Back, &tx, &ctx);
         assert!(matches!(p.action(UiAction::Back, &tx, &ctx), Outcome::Close));
 
-        // Last entry: the terminal, opened as an app (not a page).
-        assert_eq!(p.len(), MENU.len() + 1);
+        // After the pages: the terminal, opened as an app.
+        assert_eq!(p.len(), MENU.len() + 2);
         p.terminal = Some(vec!["/usr/bin/xterm".into(), "-maximized".into()]);
-        assert_eq!(p.items(0).last().unwrap().detail, "Command line, for fixing things by hand · xterm");
+        assert_eq!(p.items(0)[TERMINAL].detail, "Command line, for fixing things by hand · xterm");
         p.set_focus(MENU.len());
         match p.action(UiAction::Activate, &tx, &ctx) {
             Outcome::Launch(app) => {
@@ -2698,6 +2725,18 @@ mod tests {
         assert_eq!(p.page, Page::Menu);
         p.terminal = None;
         assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Toast(_, true)), "none installed");
+
+        // Last entry: turning off, only after a second A in a row.
+        p.action(UiAction::Move(Dir::Down), &tx, &ctx);
+        assert_eq!((p.focus(), p.items(0).last().unwrap().title.as_str()), (p.len() - 1, "Turn off"));
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Stay));
+        assert_eq!(p.items(0).last().unwrap().status, "A: confirm turning off");
+        p.action(UiAction::Move(Dir::Up), &tx, &ctx);
+        p.action(UiAction::Move(Dir::Down), &tx, &ctx);
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Stay), "asked again after moving away");
+        assert!(matches!(p.action(UiAction::Back, &tx, &ctx), Outcome::Close));
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::Stay), "asked again after leaving");
+        assert!(matches!(p.action(UiAction::Activate, &tx, &ctx), Outcome::PowerOff));
         fs::remove_dir_all(dir).unwrap();
     }
 

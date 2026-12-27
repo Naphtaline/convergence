@@ -206,6 +206,8 @@ pub struct LauncherApp {
     fill_tries: u32,
     /// Convergence was updated: close (to restart) once no app runs.
     restart: bool,
+    /// Turn the computer off once the background apps are closed.
+    power_off: bool,
     /// Spotify Connect receiver: runs while on and no app is open.
     spotify: crate::spotify::Receiver,
     /// The app left, still being closed in the background: no app opens
@@ -291,6 +293,7 @@ impl LauncherApp {
             fill_screen: None,
             fill_tries: 0,
             restart: false,
+            power_off: false,
             launched_at: None,
             next_update_check: Some(Instant::now() + UPDATE_CHECK_DELAY),
             images: Default::default(),
@@ -422,6 +425,15 @@ impl LauncherApp {
             }
             Outcome::Launch(app) => self.launch_extra(ctx, app),
             Outcome::Restart => self.restart = true,
+            Outcome::PowerOff => {
+                self.power_off = true;
+                // Closed cleanly first: browsers save their logins then.
+                while !self.kept.is_empty() {
+                    self.close_kept(0);
+                }
+                self.notify(tr!("power.going"), false);
+                ctx.request_repaint();
+            }
             Outcome::SetSpotify(on, msg) => {
                 self.prefs.prefs.spotify_connect = on;
                 match self.prefs.prefs.save(&self.prefs.path) {
@@ -642,6 +654,9 @@ impl LauncherApp {
     }
 
     fn launch(&mut self, ctx: &egui::Context, index: usize) {
+        if self.power_off {
+            return;
+        }
         let Some(app) = self.app_at(index) else { return };
         if app.kind == AppKind::Settings {
             self.open_settings(ctx, index);
@@ -818,6 +833,22 @@ impl LauncherApp {
             self.close_kept(0);
             self.notify(tr!("launch.freed", name = name), false);
         }
+    }
+
+    /// Turn the computer off, asked from Settings, once no app is left.
+    fn poll_power_off(&mut self, ctx: &egui::Context) {
+        if !self.power_off || !self.leaving.is_empty() || self.closing.is_some() {
+            return;
+        }
+        self.power_off = false;
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = power_off() {
+                eprintln!("convergence: can't turn off: {e}");
+                let _ = tx.send(UiEvent::Notice(tr!("power.failed", error = e)));
+                ctx.request_repaint();
+            }
+        });
     }
 
     /// Per frame: the apps in the background.
@@ -1487,6 +1518,8 @@ impl LauncherApp {
             }
             None => background(p, screen),
         }
+        // The time, where the home screen has it.
+        text(p, g.p(1208.0, 76.0), &clock::now().hhmm(), g.s(25.0), true, theme::TEXT, Align2::RIGHT_BOTTOM, 0.0);
         let keep = ask.choices.contains(&Choice::KeepOpen);
         // 260 wide each, 20 apart, 40 on the sides.
         let width = 60.0 + 280.0 * ask.choices.len() as f32;
@@ -1587,6 +1620,7 @@ impl eframe::App for LauncherApp {
         self.background_update_check(ctx);
         self.poll_app(ctx);
         self.poll_kept();
+        self.poll_power_off(ctx);
         if self.closing.is_some() && self.shared.supervisor.try_lock().is_ok_and(|mut s| !s.is_closing()) {
             self.closing = None;
         }
@@ -1631,6 +1665,21 @@ impl eframe::App for LauncherApp {
 }
 
 // ── drawing helpers ─────────────────────────────────────────────────────
+
+/// Turn the computer off, as the user of the session (systemd allows it
+/// without a password, unless someone else is logged in).
+fn power_off() -> Result<(), String> {
+    let out = std::process::Command::new("systemctl")
+        .args(["--no-ask-password", "poweroff"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("systemctl: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    Err(err.lines().next().unwrap_or("systemctl poweroff").to_string())
+}
 
 /// What the pad does in `app`.
 fn pad_mode(app: &AppEntry) -> Mode {

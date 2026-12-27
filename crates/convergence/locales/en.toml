@@ -275,6 +275,13 @@ title = "Terminal"
 detail = "Command line, for fixing things by hand · {program}"
 none = "No terminal found: install one (xterm, for example)"
 
+[power]
+title = "Turn off"
+detail = "Shut down the computer"
+confirm = "A: confirm turning off"
+going = "Turning off…"
+failed = "Can't turn off: {error}"
+
 [system_add]
 title = "Add a system app"
 subtitle = "Type to filter the installed programs, or type a command"

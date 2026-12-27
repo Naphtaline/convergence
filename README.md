@@ -53,6 +53,7 @@ Everything is set up from the **Settings** tile:
 | Browser extensions | install from the Chrome Web Store or GitHub, with updates |
 | Software update | new versions of Convergence: download, install, restart |
 | Terminal | opens a terminal, in case something needs fixing by hand |
+| Turn off | shuts the computer down, after a second **A** |
 
 ## Install
 

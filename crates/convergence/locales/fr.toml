@@ -266,6 +266,13 @@ title = "Terminal"
 detail = "Ligne de commande, pour réparer à la main · {program}"
 none = "Aucun terminal trouvé : installes-en un (xterm, par exemple)"
 
+[power]
+title = "Éteindre"
+detail = "Arrêter l'ordinateur"
+confirm = "A : confirmer l'arrêt"
+going = "Arrêt en cours…"
+failed = "Impossible d'éteindre : {error}"
+
 [system_add]
 title = "Ajouter une application système"
 subtitle = "Tape pour filtrer les programmes installés, ou tape une commande"

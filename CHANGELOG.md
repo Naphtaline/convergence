@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Settings › Turn off** shuts the computer down, after a second **A**. Web
+  apps left open are closed cleanly first.
+- **The time over apps.** Guide / Esc in an app also shows the time, at the
+  top right.
 - **Several web apps open at once.** Guide / Esc in a web app now offers
   **Home** next to Quit: the app stays open in the background, its videos and
   music paused and its tabs muted, and carries on from there when its tile is

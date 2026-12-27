@@ -73,6 +73,7 @@ pad_unavailable = "Mando no disponible en las apps: usa el teclado y el panel t�
 pad_passthrough = "La app gestiona el mando por sí misma."
 home_title = "Volver al inicio:"
 home_how = "botón Guide o Esc (con confirmación) · o mantén Back y pulsa Start · o `convergence home`"
+home_how_passthrough = "sal desde el menú de la app · o Esc (con confirmación) · o `convergence home`"
 close = "Cerrar la app y volver"
 
 [pad]

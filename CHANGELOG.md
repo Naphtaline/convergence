@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The controller is left entirely to apps that support it** (Steam, Kodi,
+  and tiles with `controller = "passthrough"`). Guide and Back + Start no
+  longer ask to quit them: they reach the app only, like Steam's own menu.
+  To go home, quit from the app's menu, or press Esc on a keyboard.
+
 ## 1.0.6
 
 - **Steam opens again under a desktop's window manager** (Cinnamon…).

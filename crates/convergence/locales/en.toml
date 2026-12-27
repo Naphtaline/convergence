@@ -83,6 +83,7 @@ pad_unavailable = "Controller unavailable in apps: use the keyboard and touchpad
 pad_passthrough = "The app handles the controller itself."
 home_title = "Back to home:"
 home_how = "Guide or Esc (asks first) · or hold Back then press Start · or `convergence home`"
+home_how_passthrough = "quit from the app's own menu · or Esc (asks first) · or `convergence home`"
 close = "Close the app and go back"
 
 [pad]

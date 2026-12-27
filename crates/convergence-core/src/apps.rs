@@ -118,7 +118,7 @@ impl Accent {
 pub enum ControllerMode {
     /// Gamepad is translated to keyboard + mouse (web apps, Spotify…).
     Keyboard,
-    /// App reads the gamepad itself (Kodi, games…). Only the "home" chord is kept.
+    /// App reads the gamepad itself (Steam, Kodi, games…): none of it is handled here.
     Passthrough,
 }
 

@@ -35,7 +35,8 @@ keyboard and trackpad.
 - **Controller everywhere**: inside apps, the pad works as a keyboard and
   mouse. The central **Guide** button (or **Esc** on a keyboard) asks whether
   to quit the app: confirm to go home, or press it again to carry on where
-  you were.
+  you were. Apps that support a pad themselves (Steam, Kodi) have it all to
+  themselves.
 
 Everything is set up from the **Settings** tile:
 
@@ -173,6 +174,10 @@ zooms out of the app, still playing, into its tile while its sound fades
 out; home is back at once, the app finishes closing in the background, and
 no other app opens until it is closed.
 
+Steam, Kodi and tiles with `controller = "passthrough"` read the pad
+themselves: Convergence ignores it completely there, Guide included. Go home
+by quitting from the app's own menu, or with Esc on a keyboard.
+
 On a keyboard: arrows, Enter and Esc; in an app, Esc asks to quit it (the app
 never sees that key). The volume keys work everywhere and show a volume
 slider over the screen. At home, the play /
@@ -224,7 +229,7 @@ scripts and removes the ad schedule from the player data (`adPlacements`,
 `playerAds`, `adSlots`). It also drops the ad tiles (`adSlotRenderer`) from
 the screens listing videos. Chromium's log
 (`--enable-logging=stderr`) shows how many entries it removed. The controller is read on its
-own thread, so Guide works whatever app is in front.
+own thread, so Guide works whatever web app is in front.
 
 Spotify Connect is spotifyd, run by the shell while the home screen is on
 screen and stopped (SIGINT) as soon as an app opens, so only one of them

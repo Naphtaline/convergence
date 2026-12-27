@@ -18,8 +18,9 @@
 //! | Start          | open            | Play/Pause media key             |
 //! | Guide, or Back held + Start | home | home (asks to quit the app)  |
 //!
-//! In [`Mode::Passthrough`] only the home chord is handled; the app reads the
-//! gamepad itself (Kodi, games).
+//! In [`Mode::Passthrough`] nothing is handled, Guide and the home chord
+//! included: the app reads the gamepad itself (Steam, Kodi) and has its own
+//! use for them. Its own menu, or Escape on a keyboard, leads back home.
 
 use std::time::{Duration, Instant};
 
@@ -215,6 +216,9 @@ impl Router {
         }
         if b == PadButton::Select {
             self.select_down = pressed;
+        }
+        if self.mode == Mode::Passthrough {
+            return out;
         }
         if pressed && (b == PadButton::Mode || (b == PadButton::Start && self.select_down)) {
             out.extend(self.release_all());
@@ -493,8 +497,8 @@ mod tests {
     }
 
     #[test]
-    fn home_chord_works_in_every_mode() {
-        for mode in [Mode::Launcher, Mode::Keyboard { back: BackKey::Escape }, Mode::Passthrough] {
+    fn home_chord_works_unless_the_app_has_the_pad() {
+        for mode in [Mode::Launcher, Mode::Keyboard { back: BackKey::Escape }] {
             let mut r = Router::default();
             let t = Instant::now();
             r.set_mode(mode);
@@ -511,6 +515,10 @@ mod tests {
         assert_eq!(r.button(South, true, t), []);
         assert_eq!(r.button(DPadUp, true, t), []);
         assert_eq!(r.update(ms(t, 10), (1.0, 0.0), (1.0, 1.0)), []);
+        // Guide and Back + Start are the app's too (Steam's own menu).
+        assert_eq!(r.button(PadButton::Mode, true, t), []);
+        assert_eq!(r.button(Select, true, t), []);
+        assert_eq!(r.button(Start, true, t), []);
     }
 
     #[test]

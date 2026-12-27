@@ -1331,8 +1331,12 @@ impl LauncherApp {
             ControllerMode::Passthrough => tr!("overlay.pad_passthrough"),
         };
         text(p, c(110.0, 118.0), &detail, g.s(20.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+        let how = match app.controller {
+            ControllerMode::Keyboard => tr!("overlay.home_how"),
+            ControllerMode::Passthrough => tr!("overlay.home_how_passthrough"),
+        };
         text(p, c(110.0, 168.0), &tr!("overlay.home_title"), g.s(20.0), true, theme::TEXT, Align2::LEFT_BOTTOM, 0.0);
-        text(p, c(110.0, 198.0), &tr!("overlay.home_how"), g.s(19.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
+        text(p, c(110.0, 198.0), &how, g.s(19.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
 
         // "A  Close the app and go back" — also clickable.
         let center = c(128.0, 254.0);

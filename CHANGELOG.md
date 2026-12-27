@@ -6,6 +6,9 @@
   apps left open are closed cleanly first.
 - **The time over apps.** Guide / Esc in an app also shows the time, at the
   top right.
+- **Web apps no longer stay silent.** Stopped while the sound of an app was
+  fading out, Convergence left every web app at 0 % for good. The volume is
+  now set back at the next start.
 - **Several web apps open at once.** Guide / Esc in a web app now offers
   **Home** next to Quit: the app stays open in the background, its videos and
   music paused and its tabs muted, and carries on from there when its tile is

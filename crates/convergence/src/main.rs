@@ -173,6 +173,7 @@ fn main() -> ExitCode {
         controller_label: cfg.controller_label,
     };
 
+    audiofade::recover();
     let shared = Arc::new(Shared::new());
     let links = background::serve(paths::background_socket_path());
     let (tx, rx) = mpsc::channel::<UiEvent>();

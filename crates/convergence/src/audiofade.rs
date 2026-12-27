@@ -7,14 +7,32 @@
 //! volume is set back on a silent stream (`paplay` of `/dev/zero`) carrying
 //! the same application name, which is what is remembered. The app's own
 //! streams stay silent: a remembered volume only applies to new streams.
+//!
+//! Every web app shares one remembered volume ("Chromium"), so a miss would
+//! silence them all, for good:
+//! - the volumes to set back are kept in a file meanwhile, for the next start
+//!   if the shell ends before that ([`recover`]);
+//! - an app opened during the fade is turned up again after it;
+//! - silence is never what is set back.
 
+use std::fs;
+use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
 const STEPS: u32 = 14;
+/// 100 %.
+const FULL: u32 = 65536;
+/// How long the sound server has to show the silent stream.
+const REMEMBER_WAIT: Duration = Duration::from_secs(8);
 
-#[derive(Debug, Clone, PartialEq)]
+/// One fade at a time: another would read volumes being turned down.
+static FADING: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Stream {
     index: u32,
     /// Raw volume (65536 = 100 %), the channels' average.
@@ -38,11 +56,44 @@ fn which(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
 }
 
+/// Set back the volumes a previous run turned down without having the time
+/// to (stopped meanwhile), in the background.
+pub fn recover() {
+    let _ = thread::Builder::new().name("audio-recover".into()).spawn(|| {
+        let _one = FADING.lock().unwrap_or_else(|e| e.into_inner());
+        let path = convergence_core::paths::data_dir().join("fading.json");
+        if let Some(streams) = load(&path) {
+            set_back(&streams, &[], &path);
+        }
+    });
+}
+
+fn load(path: &Path) -> Option<Vec<Stream>> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+fn save(path: &Path, streams: &[Stream]) {
+    let _ = path.parent().map(fs::create_dir_all);
+    if let Err(e) = fs::write(path, serde_json::to_vec(streams).unwrap_or_default()) {
+        eprintln!("convergence: {}: {e}", path.display());
+    }
+}
+
+/// The volume to set back: a stream found (nearly) silent was left so by a
+/// fade cut short.
+fn sane(volume: u32) -> u32 {
+    if volume < FULL / 100 { FULL } else { volume }
+}
+
 fn run(pgid: i32, over: Duration) {
+    let _one = FADING.lock().unwrap_or_else(|e| e.into_inner());
     let streams = streams(|pid| crate::wmclose::process_group(pid) == Some(pgid));
     if streams.is_empty() {
         return;
     }
+    let before: Vec<u32> = self::streams(|_| true).iter().map(|s| s.index).collect();
+    let path = convergence_core::paths::data_dir().join("fading.json");
+    save(&path, &streams);
     let start = Instant::now();
     for step in 1..=STEPS {
         let k = 1.0 - step as f32 / STEPS as f32;
@@ -52,13 +103,37 @@ fn run(pgid: i32, over: Duration) {
         let due = over * step / STEPS;
         thread::sleep(due.saturating_sub(start.elapsed()));
     }
-    // The remembered volume set back (else the next start is silent).
+    // (The app itself, still closing, stays silent.)
+    let own = self::streams(|pid| crate::wmclose::process_group(pid) == Some(pgid));
+    let skip: Vec<u32> = before.into_iter().chain(own.iter().map(|s| s.index)).collect();
+    set_back(&streams, &skip, &path);
+}
+
+/// The remembered volumes set back (else the next start is silent), then
+/// those of the streams started silent meanwhile, except `skip`.
+fn set_back(streams: &[Stream], skip: &[u32], path: &Path) {
     let mut done: Vec<&Vec<(String, String)>> = Vec::new();
-    for s in &streams {
+    let mut all = true;
+    for s in streams {
         if !s.keys.is_empty() && !done.contains(&&s.keys) {
-            remember(s);
+            all &= remember(s);
             done.push(&s.keys);
         }
+    }
+    for new in self::streams(|_| true) {
+        let faded = streams.iter().find(|s| s.name().is_some() && s.name() == new.name());
+        if let Some(s) = faded.filter(|s| !skip.contains(&new.index) && new.volume < sane(s.volume)) {
+            set_volume(new.index, sane(s.volume));
+        }
+    }
+    if all {
+        let _ = fs::remove_file(path);
+    }
+}
+
+impl Stream {
+    fn name(&self) -> Option<&str> {
+        self.keys.iter().find(|(k, _)| k == "application.name").map(|(_, v)| v.as_str())
     }
 }
 
@@ -120,8 +195,9 @@ fn set_volume(index: u32, raw: u32) {
         .status();
 }
 
-/// Set `s`'s volume back as the one remembered for its application.
-fn remember(s: &Stream) {
+/// Set `s`'s volume back as the one remembered for its application. False
+/// if it couldn't be.
+fn remember(s: &Stream) -> bool {
     let mut cmd = Command::new("paplay");
     cmd.args(["--raw", &format!("--channels={}", s.channels)]);
     if !s.channel_map.is_empty() {
@@ -130,13 +206,19 @@ fn remember(s: &Stream) {
     for (k, v) in &s.keys {
         cmd.arg(format!("--property={k}={v}"));
     }
-    cmd.arg("/dev/zero").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let Ok(mut child) = cmd.spawn() else { return };
+    // Fed from here rather than from /dev/zero: it ends with the shell.
+    cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut child) = cmd.spawn() else { return false };
+    if let Some(mut silence) = child.stdin.take() {
+        thread::spawn(move || while silence.write_all(&[0; 4096]).is_ok() {});
+    }
+    let mut set = false;
     let pid = child.id() as i32;
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + REMEMBER_WAIT;
     while Instant::now() < deadline {
         if let Some(silent) = streams(|p| p == pid).first() {
-            set_volume(silent.index, s.volume);
+            set_volume(silent.index, sane(s.volume));
+            set = true;
             // Time for the sound server to file it.
             thread::sleep(Duration::from_millis(300));
             break;
@@ -145,6 +227,7 @@ fn remember(s: &Stream) {
     }
     let _ = child.kill();
     let _ = child.wait();
+    set
 }
 
 #[cfg(test)]
@@ -171,6 +254,18 @@ mod tests {
         let mut keys: Vec<&str> = s.keys.iter().map(|(k, _)| k.as_str()).collect();
         keys.sort();
         assert_eq!(keys, ["application.icon_name", "application.name", "media.role"]);
+    }
+
+    #[test]
+    fn volumes_to_set_back_are_kept_and_never_silent() {
+        let path = std::env::temp_dir().join(format!("conv-fade-{}.json", std::process::id()));
+        let found = parse(JSON, |pid| pid == 42);
+        assert_eq!(found[0].name(), Some("Chromium"));
+        save(&path, &found);
+        assert_eq!(load(&path), Some(found));
+        fs::remove_file(&path).unwrap();
+        assert_eq!(load(&path), None);
+        assert_eq!([sane(0), sane(300), sane(20000), sane(FULL)], [FULL, FULL, 20000, FULL]);
     }
 
     #[test]

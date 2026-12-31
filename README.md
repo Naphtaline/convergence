@@ -62,7 +62,7 @@ the [releases](https://github.com/Naphtaline/convergence/releases) and install
 it.
 
 ```sh
-wget -O /tmp/convergence.deb https://github.com/Naphtaline/convergence/releases/download/1.0.6/convergence_1.0.6-1_amd64.deb
+wget -O /tmp/convergence.deb https://github.com/Naphtaline/convergence/releases/download/1.0.7/convergence_1.0.7-1_amd64.deb
 sudo apt install /tmp/convergence.deb      # apt pulls the libraries it needs
 ```
 

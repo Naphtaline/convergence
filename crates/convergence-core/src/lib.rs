@@ -17,6 +17,7 @@ pub mod clock;
 pub mod input;
 pub mod ipc;
 pub mod launch;
+pub mod leftovers;
 pub mod nav;
 pub mod paths;
 pub mod supervisor;

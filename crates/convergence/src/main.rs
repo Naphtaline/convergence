@@ -128,6 +128,12 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    // The previous shell may have ended without closing its web apps.
+    let left = convergence_core::leftovers::close(&paths::profiles_dir(), wmclose::request_close);
+    if left > 0 {
+        eprintln!("convergence: closed {left} web app(s) left by the previous run");
+    }
+
     // The language first: the config's default texts are in it.
     let prefs_path = paths::preferences_file();
     let prefs = prefs::Preferences::load(&prefs_path);

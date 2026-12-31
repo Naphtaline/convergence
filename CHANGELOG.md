@@ -19,6 +19,8 @@
 - **Web apps no longer stay silent.** Stopped while the sound of an app was
   fading out, Convergence left every web app at 0 % for good. The volume is
   now set back at the next start.
+- **Nothing plays on after a crash.** Web apps left open by a Convergence
+  that ended abruptly are closed when it starts again.
 - **The version** is shown in small after the name, at the top left.
 
 ## 1.0.6

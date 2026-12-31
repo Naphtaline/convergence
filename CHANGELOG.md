@@ -22,6 +22,11 @@
 - **Nothing plays on after a crash.** Web apps left open by a Convergence
   that ended abruptly are closed when it starts again.
 - **The version** is shown in small after the name, at the top left.
+- **Spotify Connect is gone.** Spotify now refuses its decryption keys to a
+  growing number of accounts using open-source receivers such as spotifyd:
+  phones saw the TV, but nothing played. The Spotify tile (web app) stays.
+  The receiver downloaded by an earlier version can be deleted:
+  `~/.local/share/convergence/spotifyd/`.
 
 ## 1.0.6
 

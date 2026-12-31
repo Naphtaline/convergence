@@ -19,9 +19,6 @@ pub struct Preferences {
     /// Screen resolution, "1920x1080"; empty: the screen's native one.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub resolution: String,
-    /// Spotify Connect in the background while no app is open (spotify.rs).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub spotify_connect: bool,
 }
 
 impl Default for Preferences {
@@ -30,7 +27,6 @@ impl Default for Preferences {
             layout: String::new(),
             language: crate::i18n::DEFAULT.into(),
             resolution: String::new(),
-            spotify_connect: false,
         }
     }
 }

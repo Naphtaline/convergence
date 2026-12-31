@@ -8,9 +8,8 @@
 //!   changes (`wpctl`, else `pactl`, else `amixer`), shown at home as a
 //!   toast;
 //! - **Play / pause, next, previous, stop**, only while the home screen is
-//!   in front: sent over MPRIS to the player there is (Spotify Connect's
-//!   spotifyd, once a phone plays on the TV). In an app they are left to
-//!   the app, which knows them (YouTube, Kodi…).
+//!   in front: sent over MPRIS to the player there is, if any. In an app
+//!   they are left to the app, which knows them (YouTube, Kodi…).
 //!
 //! A key some other program already grabbed (a desktop environment, when
 //! Convergence runs in a window) is left to it. X11 only.
@@ -350,9 +349,9 @@ mod tests {
 
     #[test]
     fn players() {
-        let names = "method return time=1 sender=org.freedesktop.DBus\n   array [\n      string \"org.freedesktop.DBus\"\n      string \":1.7\"\n      string \"org.mpris.MediaPlayer2.spotifyd.instance42\"\n   ]\n";
-        assert_eq!(parse_names(names), ["org.freedesktop.DBus", ":1.7", "org.mpris.MediaPlayer2.spotifyd.instance42"]);
-        assert!(is_home_player("org.mpris.MediaPlayer2.spotifyd.instance42"));
+        let names = "method return time=1 sender=org.freedesktop.DBus\n   array [\n      string \"org.freedesktop.DBus\"\n      string \":1.7\"\n      string \"org.mpris.MediaPlayer2.mpd.instance42\"\n   ]\n";
+        assert_eq!(parse_names(names), ["org.freedesktop.DBus", ":1.7", "org.mpris.MediaPlayer2.mpd.instance42"]);
+        assert!(is_home_player("org.mpris.MediaPlayer2.mpd.instance42"));
         assert!(!is_home_player("org.mpris.MediaPlayer2.chromium.instance1234"));
         assert!(!is_home_player("org.freedesktop.DBus"));
         let reply = |s: &str| format!("method return\n   variant       string \"{s}\"\n");

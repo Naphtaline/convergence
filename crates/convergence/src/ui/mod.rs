@@ -213,8 +213,6 @@ pub struct LauncherApp {
     /// Shown after the name of the interface: the version running (read once,
     /// at start: another may be installed meanwhile).
     version: String,
-    /// Spotify Connect receiver: runs while on and no app is open.
-    spotify: crate::spotify::Receiver,
     /// The app left, still being closed in the background: no app opens
     /// until it is gone (a browser closing would take the next one in).
     closing: Option<usize>,
@@ -274,9 +272,7 @@ impl LauncherApp {
         let system = crate::systemapps::installed_tiles(&config_apps);
         let (apps, _) = crate::webapps::merge(crate::systemapps::without_missing(&config_apps), &webapps.saved, system);
         let carousel = Carousel::new(apps.len()).with_layout(prefs.prefs.layout());
-        let spotify = crate::spotify::Receiver::new(crate::spotify::dir(), &labels.room);
         LauncherApp {
-            spotify,
             labels,
             ext,
             prefs,
@@ -441,14 +437,6 @@ impl LauncherApp {
                 self.notify(tr!("power.going"), false);
                 ctx.request_repaint();
             }
-            Outcome::SetSpotify(on, msg) => {
-                self.prefs.prefs.spotify_connect = on;
-                match self.prefs.prefs.save(&self.prefs.path) {
-                    Err(e) => self.notify(tr!("file.not_saved", file = self.prefs.path.display(), error = e), true),
-                    Ok(()) if !msg.is_empty() => self.notify(msg, false),
-                    Ok(()) => {}
-                }
-            }
             Outcome::ScreenChanged(msg) => {
                 self.screen_changed();
                 if let Some((msg, err)) = msg {
@@ -562,7 +550,6 @@ impl LauncherApp {
         if let Some(old) = &self.settings {
             page.carry_over(old); // updates already found stay marked
         }
-        page.set_spotify(self.prefs.prefs.spotify_connect, &self.labels.room);
         page
     }
 
@@ -1650,8 +1637,6 @@ impl eframe::App for LauncherApp {
         if self.closing.is_some() && self.shared.supervisor.try_lock().is_ok_and(|mut s| !s.is_closing()) {
             self.closing = None;
         }
-        // Phones can play on the TV only while nothing else is on screen.
-        self.spotify.sync(self.prefs.prefs.spotify_connect && self.running.is_none());
         if self.restart && self.running.is_none() {
             // main() starts the new version once the window is closed.
             self.restart = false;
@@ -1684,7 +1669,6 @@ impl eframe::App for LauncherApp {
         supervisor.close_all_background(crate::wmclose::request_close);
         supervisor.wait_closing();
         drop(supervisor);
-        self.spotify.shutdown();
         let _ = std::fs::remove_file(convergence_core::paths::socket_path());
         let _ = std::fs::remove_file(convergence_core::paths::background_socket_path());
     }

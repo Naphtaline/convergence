@@ -20,11 +20,6 @@ keyboard and trackpad.
 - **YouTube without ads**: the YouTube tile opens the TV interface, made for
   a controller. Convergence's own filter removes its video ads and the
   sponsored tiles on its home screens, with nothing to install.
-- **Spotify Connect**: while no app is open, phones on the local network
-  see the TV in Spotify › Devices and can play music on it. It is turned on
-  from Settings, which downloads the receiver
-  ([spotifyd](https://github.com/Spotifyd/spotifyd)) the first time. It
-  needs Spotify Premium.
 - **System apps**: Steam and Kodi are built in: shown once installed, and
   installed from Settings when they're not. Steam opens in Big Picture and
   closes when you go home. Add any other program by typing its name. Every
@@ -49,7 +44,6 @@ Everything is set up from the **Settings** tile:
 | Language | English, French, Spanish, or ~30 more translated by DeepL |
 | System apps | Steam, Kodi, and any program installed on the computer; hide or remove tiles |
 | Web apps | add a site from its link, hide or remove tiles |
-| Spotify Connect | the TV as a Spotify device for phones, while no app is open |
 | Browser extensions | install from the Chrome Web Store or GitHub, with updates |
 | Software update | new versions of Convergence: download, install, restart |
 | Terminal | opens a terminal, in case something needs fixing by hand |
@@ -190,10 +184,9 @@ by quitting from the app's own menu, or with Esc on a keyboard.
 
 On a keyboard: arrows, Enter and Esc; in an app, Esc asks to quit it (the app
 never sees that key). The volume keys work everywhere and show a volume
-slider over the screen. At home, the play /
-pause, next and previous keys drive Spotify Connect; in an app, they go to
-the app. From a script: `convergence home` (quits at once),
-`convergence launch <id>`.
+slider over the screen. At home, the play / pause, next and previous keys
+drive the music player running, if any; in an app, they go to the app. From a
+script: `convergence home` (quits at once), `convergence launch <id>`.
 
 ## Configuration
 
@@ -247,13 +240,6 @@ loaded by every Chromium window. The shell tells it when through Chromium's
 native messaging: Chromium starts `convergence` as a relay, declared in the
 app's profile for this extension only, so nothing listens on the network.
 Browsers that refuse `--load-extension` (Google Chrome) only get **Quit**.
-
-Spotify Connect is spotifyd, run by the shell while the home screen is on
-screen and stopped (SIGINT) as soon as an app opens, so only one of them
-plays. It sits in `~/.local/share/convergence/spotifyd/` with its login
-cache. Phones find it on the local network by zeroconf (mDNS), with no
-login on the TV. Its sound goes through PulseAudio or PipeWire when there
-is one.
 
 `convergence-core` holds the logic (tiles, launching, process supervision,
 pad input, uinput). `convergence` is the egui interface, Settings and its

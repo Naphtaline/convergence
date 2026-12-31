@@ -20,7 +20,6 @@ mod gamepad;
 mod prefs;
 mod selfupdate;
 mod siteicon;
-mod spotify;
 mod hotkey;
 mod audiofade;
 mod curtain;

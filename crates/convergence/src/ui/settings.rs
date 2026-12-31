@@ -2905,6 +2905,8 @@ mod tests {
 
         p.set_focus(at(Page::SystemApps));
         p.action(UiAction::Activate, &tx, &ctx);
+        // Opening the page looked for Steam on the machine running the tests.
+        p.builtin[0].found = Some(Found::Program("/usr/games/steam".into()));
         assert!(p.items(0)[1].dot);
         assert_eq!(p.items(0)[1].status, "Update available");
         p.set_focus(1);

@@ -245,6 +245,22 @@ Browsers that refuse `--load-extension` (Google Chrome) only get **Quit**.
 pad input, uinput). `convergence` is the egui interface, Settings and its
 helpers. `packaging/` builds the `.deb`.
 
+## Release a version
+
+GitHub runs the tests and builds the `.deb` on every push
+([`build.yml`](.github/workflows/build.yml)). To publish a version, set its
+number in `Cargo.toml` and in the [download link](#install) above, run
+`cargo check` (it updates `Cargo.lock`), describe the version under `## 1.0.8` in
+`CHANGELOG.md`, commit, then push its tag:
+
+```sh
+git tag 1.0.8 && git push origin main 1.0.8
+```
+
+The release appears a few minutes later, with these notes and the `.deb` that
+TVs update from. A release created by hand on GitHub gets its `.deb` the same
+way. The tag must match the number in `Cargo.toml`, or nothing is published.
+
 ## License
 
 MIT OR Apache-2.0

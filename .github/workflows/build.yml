@@ -1,0 +1,114 @@
+# Every push: run the tests, build the .deb and check that it installs.
+# A version tag (1.0.8): the same, then publish the release with its .deb.
+#
+# TVs update from the .deb attached to the newest release, so a release must
+# never be without one. To add it to a release that lacks it: Actions ›
+# Build › Run workflow, with its tag.
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["[0-9]*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to publish (1.0.8)
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # Set for a version only: the tag to publish.
+  TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+
+jobs:
+  build:
+    # The package needs a glibc as recent as here: a newer Ubuntu would leave out more TVs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.89"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
+
+      - name: Check the version and its changelog
+        if: env.TAG != ''
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+          if [ "$version" != "$TAG" ]; then
+              echo "::error::Tag $TAG is on the code of version $version (Cargo.toml)."
+              exit 1
+          fi
+          mkdir -p dist
+          awk -v h="## $TAG" '$0 == h { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md | sed '/./,$!d' > dist/notes.md
+          if [ ! -s dist/notes.md ]; then
+              echo "::error::CHANGELOG.md has nothing under \"## $TAG\"."
+              exit 1
+          fi
+
+      - name: Install what the build needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+              build-essential pkg-config dpkg-dev libudev-dev libx11-dev libxcursor-dev libxrandr-dev \
+              libxi-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Build the package
+        run: |
+          packaging/build-deb.sh
+          mkdir -p dist
+          cp target/debian/convergence_*.deb dist/
+
+      - name: Install the package
+        run: |
+          sudo apt-get install -y -q --no-install-recommends ./dist/convergence_*.deb
+          convergence --version
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: convergence
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: inputs.tag || github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The only job allowed to write: it runs nothing from the source code.
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: convergence
+          path: dist
+
+      - name: Publish the release with its package
+        run: |
+          # A release made by hand on GitHub creates the tag too: it only lacks the package.
+          if assets=$(gh release view "$TAG" --json assets --jq '.assets[].name'); then
+              if grep -q '^convergence_.*\.deb$' <<< "$assets"; then
+                  echo "Release $TAG already has its package: left as it is."
+              else
+                  gh release upload "$TAG" dist/convergence_*.deb
+              fi
+          else
+              # gh publishes it once the package is uploaded, not before.
+              gh release create "$TAG" --verify-tag --title "Convergence $TAG" \
+                  --notes-file dist/notes.md dist/convergence_*.deb
+          fi

@@ -6,6 +6,7 @@
   apps left open are closed cleanly first.
 - **The time over apps.** Guide / Esc in an app also shows the time, at the
   top right.
+- **The version** is shown in small after the name, at the top left.
 - **Web apps no longer stay silent.** Stopped while the sound of an app was
   fading out, Convergence left every web app at 0 % for good. The volume is
   now set back at the next start.

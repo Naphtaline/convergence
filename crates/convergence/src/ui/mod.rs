@@ -208,6 +208,9 @@ pub struct LauncherApp {
     restart: bool,
     /// Turn the computer off once the background apps are closed.
     power_off: bool,
+    /// Shown after the name of the interface: the version running (read once,
+    /// at start: another may be installed meanwhile).
+    version: String,
     /// Spotify Connect receiver: runs while on and no app is open.
     spotify: crate::spotify::Receiver,
     /// The app left, still being closed in the background: no app opens
@@ -294,6 +297,7 @@ impl LauncherApp {
             fill_tries: 0,
             restart: false,
             power_off: false,
+            version: crate::selfupdate::current_label(crate::selfupdate::installed_version().as_deref()),
             launched_at: None,
             next_update_check: Some(Instant::now() + UPDATE_CHECK_DELAY),
             images: Default::default(),
@@ -1369,6 +1373,8 @@ impl LauncherApp {
         p.circle_filled(g.p(77.0, 67.0), g.s(5.0), theme::FOCUS);
         let root_color = if crumbs.is_empty() { theme::TEXT } else { theme::MUTED };
         let mut end = text(p, g.p(93.0, 74.0), &self.labels.room.to_uppercase(), g.s(19.0), true, root_color, Align2::LEFT_BOTTOM, g.s(4.0));
+        let at = pos2(end.max.x + g.s(12.0), g.p(0.0, 74.0).y);
+        end = text(p, at, &self.version, g.s(13.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);
         for (i, crumb) in crumbs.iter().enumerate() {
             let last = i + 1 == crumbs.len();
             let sep = text(p, pos2(end.max.x + g.s(10.0), g.p(0.0, 74.0).y), "›", g.s(22.0), false, theme::MUTED, Align2::LEFT_BOTTOM, 0.0);

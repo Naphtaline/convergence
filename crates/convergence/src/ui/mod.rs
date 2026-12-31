@@ -208,6 +208,8 @@ pub struct LauncherApp {
     restart: bool,
     /// Turn the computer off once the background apps are closed.
     power_off: bool,
+    /// Keeps the splash over the web app starting, while it is blank.
+    curtain: Option<crate::curtain::Curtain>,
     /// Shown after the name of the interface: the version running (read once,
     /// at start: another may be installed meanwhile).
     version: String,
@@ -297,6 +299,7 @@ impl LauncherApp {
             fill_tries: 0,
             restart: false,
             power_off: false,
+            curtain: None,
             version: crate::selfupdate::current_label(crate::selfupdate::installed_version().as_deref()),
             launched_at: None,
             next_update_check: Some(Instant::now() + UPDATE_CHECK_DELAY),
@@ -707,6 +710,9 @@ impl LauncherApp {
                 eprintln!("convergence: {name} can't stay open in the background: {e}");
             }
         }
+        // Before the app: its window must never be in front of it.
+        let toolbar = matches!(app.kind, AppKind::Browser { .. });
+        self.curtain = if browser { crate::curtain::Curtain::start(crate::curtain::LOADING, toolbar) } else { None };
         let result = self.shared.supervisor.lock().unwrap().launch(index, &name, &spec);
         match result {
             Ok(()) => {
@@ -719,6 +725,9 @@ impl LauncherApp {
                 self.transition = Some(Transition { index, start: Instant::now(), out: false, shot: None });
                 self.live = None;
                 self.app_pgid = self.shared.supervisor.lock().unwrap().pgid();
+                if let Some(c) = &self.curtain {
+                    c.over(self.app_pgid);
+                }
                 self.shared.set_mode(mode);
                 let Some(app) = self.app_at(index) else { return };
                 *self.shared.stop_command.lock().unwrap() = crate::systemapps::stop_command(app);
@@ -731,6 +740,7 @@ impl LauncherApp {
                 });
             }
             Err(e) => {
+                self.curtain = None;
                 let msg = if e.kind() == std::io::ErrorKind::NotFound {
                     tr!("launch.not_found", name = name, program = spec.program)
                 } else {
@@ -778,6 +788,12 @@ impl LauncherApp {
         self.live = None;
         self.following = None;
         self.app_pgid = Some(kept.pgid);
+        // Chromium's window is blank for a moment then too.
+        let toolbar = matches!(self.apps[index].kind, AppKind::Browser { .. });
+        self.curtain = crate::curtain::Curtain::start(crate::curtain::BACK, toolbar);
+        if let Some(c) = &self.curtain {
+            c.over(self.app_pgid);
+        }
         self.transition = Some(Transition { index, start: Instant::now(), out: false, shot: None });
         self.show_at = Some(Instant::now() + Duration::from_secs_f32(ZOOM_IN));
         *self.shared.stop_command.lock().unwrap() = None;
@@ -896,6 +912,7 @@ impl LauncherApp {
             }
             return;
         }
+        self.curtain = None;
         self.show_reopened(true);
         // Followed while the app is still in front (what is covered before
         // isn't kept); else a still picture.
@@ -932,6 +949,7 @@ impl LauncherApp {
     /// Back home (`shot`: the app's last picture, for the zoom out).
     fn returned(&mut self, ctx: &egui::Context, shot: Option<egui::TextureHandle>) {
         self.ask = None;
+        self.curtain = None;
         *self.shared.asking.lock().unwrap() = None;
         if let Some(index) = self.running {
             self.transition = Some(Transition { index, start: Instant::now(), out: true, shot });
@@ -1268,7 +1286,9 @@ impl LauncherApp {
         } else if self.running == Some(z.index) {
             // Grown, then over the screen while the app starts (its window
             // comes on top of it), then fading to the "open" card.
-            let fade = (x - ZOOM_IN.max(SPLASH)) / SPLASH_FADE;
+            // (Not while it is what the curtain shows.)
+            let held = self.curtain.as_ref().is_some_and(|c| c.up());
+            let fade = if held { 0.0 } else { (x - ZOOM_IN.max(SPLASH)) / SPLASH_FADE };
             (fade < 1.0).then(|| (ease_out((x / ZOOM_IN).min(1.0)), 1.0 - fade.clamp(0.0, 1.0)))
         } else {
             None

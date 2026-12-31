@@ -234,6 +234,13 @@ pub(crate) fn half_size(data: &[u8], w: usize, h: usize) -> Option<eframe::egui:
     Some(eframe::egui::ColorImage::from_rgba_unmultiplied([hw, hh], &rgba))
 }
 
+/// The launcher's own window.
+pub(crate) fn own_window(conn: &Conn, root: Window) -> Option<Window> {
+    let atoms = atoms(conn).ok()?;
+    let me = std::process::id();
+    top_windows(conn, root, atoms.0).ok()?.into_iter().find(|w| pid_of(conn, *w, atoms.1) == Some(me))
+}
+
 /// The app's biggest window on screen: owned by a process of group `pgid`,
 /// else titled `title` (an app that handed over, like Steam).
 pub(crate) fn app_window(conn: &Conn, root: Window, pgid: Option<i32>, title: Option<&str>) -> Option<Window> {

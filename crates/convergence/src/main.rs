@@ -23,6 +23,7 @@ mod siteicon;
 mod spotify;
 mod hotkey;
 mod audiofade;
+mod curtain;
 mod livecap;
 mod mediakeys;
 mod memory;

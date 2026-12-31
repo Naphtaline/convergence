@@ -6,6 +6,8 @@
   apps left open are closed cleanly first.
 - **The time over apps.** Guide / Esc in an app also shows the time, at the
   top right.
+- **No more white flash when a web app opens.** The colours of its tile stay
+  on screen until the page shows something (10 s at most).
 - **The version** is shown in small after the name, at the top left.
 - **Web apps no longer stay silent.** Stopped while the sound of an app was
   fading out, Convergence left every web app at 0 % for good. The volume is
